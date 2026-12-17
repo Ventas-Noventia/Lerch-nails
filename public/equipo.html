@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Equipo · Lerch Nails</title>
+
+    <!-- Google Fonts: Plus Jakarta Sans & Playfair Display -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,600;0,700;1,600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+
+    <!-- Bootstrap 5.3 CSS -->
+    <link href="vendor/bootstrap.min.css" rel="stylesheet" />
+    <link href="lerch.css" rel="stylesheet" />
+
+    <!-- FontAwesome 6 Free -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" />
+
+    <!-- Firebase 10.12.2 Compat SDK (Auth + Firestore en tiempo real) -->
+    <script src="vendor/firebase-app-compat.js"></script>
+    <script src="vendor/firebase-auth-compat.js"></script>
+    <script src="vendor/firebase-firestore-compat.js"></script>
+
+    <meta name="theme-color" content="#723a50" />
+    <link rel="manifest" href="lerch.webmanifest" />
+  </head>
+  <body data-page="team">
+    <div id="loading" role="status" aria-live="polite">
+      <div id="spinner" class="spinner-border mb-3"></div>
+      <p id="status">Verificando sesión…</p>
+      <button hidden id="retry" class="btn btn-ln-primary" onclick="location.reload()">Reintentar</button>
+      <button hidden id="leave" class="btn btn-ln-soft" onclick="handleLogout()">Cerrar sesión</button>
+    </div>
+    <template id="page-content">
+      <div id="view-team" class="container-fluid px-3 px-md-4 pt-3">
+        <div class="sheet">
+          <h4>Disponibilidad</h4>
+          <div class="tools">
+            <select class="form-select" id="plan-staff"></select
+            ><button class="btn btn-ln-soft" onclick="customSchedule()">Horario individual</button
+            ><button class="btn btn-ln-soft" onclick="blockTime()">Bloqueo o descanso</button>
+          </div>
+          <div id="blocklist"></div>
+        </div>
+        <div class="sheet">
+          <h4>Administración</h4>
+          <div class="tools">
+            <button class="btn btn-ln-soft" onclick="portal()">Activar o cerrar solicitudes públicas</button
+            ><button
+              class="btn btn-ln-soft"
+              onclick="if(confirm('Incluye datos privados del salón. Guarda la descarga en un dispositivo seguro.')) exportData()"
+            >
+              Exportar respaldo JSON
+            </button>
+          </div>
+        </div>
+
+        <section class="bg-white border rounded-4 p-3 p-md-4 mb-3">
+          <h4 class="brand-serif">Accesos del equipo</h4>
+          <p class="small text-muted">
+            Crea la cuenta en Firebase Authentication y copia su UID. Para cambiar un perfil, guarda de nuevo
+            el mismo UID. Revoca el acceso antes de dar de baja a una especialista.
+          </p>
+          <form onsubmit="assignRole(event)" class="row g-2">
+            <div class="col-lg-5">
+              <input
+                id="member-id"
+                class="form-control"
+                placeholder="UID de Authentication"
+                aria-label="UID de Authentication"
+                required
+              />
+            </div>
+            <div class="col-lg-3">
+              <select class="form-select" id="member-role" aria-label="Perfil" onchange="roleChanged()">
+                <option value="recepcionista">Recepcionista</option>
+                <option value="especialista">Especialista</option>
+                <option value="admin">Administrador</option>
+              </select>
+            </div>
+            <div class="col-lg-4">
+              <select id="staff-link" class="form-select" aria-label="Especialista" hidden disabled></select>
+            </div>
+            <div><button class="btn btn-ln-primary mt-2">Guardar acceso</button></div>
+          </form>
+          <div id="accounts"></div>
+        </section>
+        <div class="row g-3">
+          <!-- Perfiles / Especialistas -->
+          <div class="col-12 col-lg-6">
+            <div class="ln-card p-3 p-md-4 h-100">
+              <div class="d-flex align-items-center justify-content-between mb-3">
+                <div>
+                  <h6 class="fw-bold mb-0">
+                    <i class="fas fa-user-check me-2" style="color: var(--ln-primary)"></i>Especialistas /
+                    Perfiles
+                  </h6>
+                  <small class="text-muted">Personal que realiza los procedimientos</small>
+                </div>
+                <button type="button" onclick="openSpecialistModal()" class="btn btn-sm btn-ln-primary">
+                  <i class="fas fa-user-plus me-1"></i> Agregar Perfil
+                </button>
+              </div>
+              <div id="specialists-container" class="d-flex flex-column gap-2"></div>
+            </div>
+          </div>
+
+          <!-- Horarios de Atención -->
+          <div class="col-12 col-lg-6">
+            <div class="ln-card p-3 p-md-4 h-100">
+              <div class="d-flex align-items-center justify-content-between mb-3">
+                <div>
+                  <h6 class="fw-bold mb-0">
+                    <i class="fas fa-clock me-2" style="color: var(--ln-primary)"></i>Horarios de Atención
+                  </h6>
+                  <small class="text-muted">Edita apertura y cierre por día de la semana</small>
+                </div>
+                <select
+                  id="schedule-interval-select"
+                  onchange="updateSlotInterval()"
+                  class="form-select form-select-sm w-auto fw-semibold"
+                >
+                  <option value="30">Bloques de 30m</option>
+                  <option value="60">Bloques de 60m</option>
+                </select>
+              </div>
+              <div id="schedules-container" class="d-flex flex-column gap-2"></div>
+            </div>
+          </div>
+        </div></div
+    ></template>
+    <script src="vendor/bootstrap.bundle.min.js"></script>
+
+    <script src="js/config/firebase-config.js"></script>
+    <script
+      src="lerch.js"
+      onerror="document.getElementById('status').textContent='Falta lerch.js junto a esta página.'"
+    ></script>
+  </body>
+</html>

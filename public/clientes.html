@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Clientes · Lerch Nails</title>
+
+    <!-- Google Fonts: Plus Jakarta Sans & Playfair Display -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,600;0,700;1,600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+
+    <!-- Bootstrap 5.3 CSS -->
+    <link href="vendor/bootstrap.min.css" rel="stylesheet" />
+    <link href="lerch.css" rel="stylesheet" />
+
+    <!-- FontAwesome 6 Free -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" />
+
+    <!-- Firebase 10.12.2 Compat SDK (Auth + Firestore en tiempo real) -->
+    <script src="vendor/firebase-app-compat.js"></script>
+    <script src="vendor/firebase-auth-compat.js"></script>
+    <script src="vendor/firebase-firestore-compat.js"></script>
+
+    <meta name="theme-color" content="#723a50" />
+    <link rel="manifest" href="lerch.webmanifest" />
+  </head>
+  <body data-page="clients">
+    <div id="loading" role="status" aria-live="polite">
+      <div id="spinner" class="spinner-border mb-3"></div>
+      <p id="status">Verificando sesión…</p>
+      <button hidden id="retry" class="btn btn-ln-primary" onclick="location.reload()">Reintentar</button>
+      <button hidden id="leave" class="btn btn-ln-soft" onclick="handleLogout()">Cerrar sesión</button>
+    </div>
+    <template id="page-content"
+      ><section id="view-clients" class="container-fluid px-3 px-md-4 pt-3">
+        <div class="d-flex align-items-center justify-content-between mb-3">
+          <div>
+            <h3 class="brand-serif mb-0">Clientes</h3>
+            <small id="client-count"></small>
+          </div>
+          <button class="btn btn-ln-primary" onclick="editClient()">+ Nuevo cliente</button>
+        </div>
+        <div class="row g-3">
+          <div class="col-lg-4">
+            <div class="bg-white p-3 border rounded-4">
+              <input
+                id="client-search"
+                class="form-control mb-3"
+                aria-label="Buscar clientes"
+                placeholder="Nombre o teléfono"
+                oninput="renderClients()"
+              />
+              <div id="client-list"></div>
+            </div>
+          </div>
+          <div class="col-lg-8"><div class="bg-white border rounded-4 p-3 p-md-4" id="history"></div></div>
+        </div></section
+    ></template>
+    <script src="vendor/bootstrap.bundle.min.js"></script>
+
+    <script src="js/config/firebase-config.js"></script>
+    <script
+      src="lerch.js"
+      onerror="document.getElementById('status').textContent='Falta lerch.js junto a esta página.'"
+    ></script>
+  </body>
+</html>

@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Citas · Lerch Nails</title>
+
+    <!-- Google Fonts: Plus Jakarta Sans & Playfair Display -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,600;0,700;1,600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+
+    <!-- Bootstrap 5.3 CSS -->
+    <link href="vendor/bootstrap.min.css" rel="stylesheet" />
+    <link href="lerch.css" rel="stylesheet" />
+
+    <!-- FontAwesome 6 Free -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" />
+
+    <!-- Firebase 10.12.2 Compat SDK (Auth + Firestore en tiempo real) -->
+    <script src="vendor/firebase-app-compat.js"></script>
+    <script src="vendor/firebase-auth-compat.js"></script>
+    <script src="vendor/firebase-firestore-compat.js"></script>
+
+    <meta name="theme-color" content="#723a50" />
+    <link rel="manifest" href="lerch.webmanifest" />
+  </head>
+  <body data-page="appointments">
+    <div id="loading" role="status" aria-live="polite">
+      <div id="spinner" class="spinner-border mb-3"></div>
+      <p id="status">Verificando sesión…</p>
+      <button hidden id="retry" class="btn btn-ln-primary" onclick="location.reload()">Reintentar</button>
+      <button hidden id="leave" class="btn btn-ln-soft" onclick="handleLogout()">Cerrar sesión</button>
+    </div>
+    <template id="page-content">
+      <div id="view-appointments" class="container-fluid px-3 px-md-4 pt-3">
+        <div id="waitlist" class="desk-only"></div>
+        <div class="ln-card p-3 p-md-4">
+          <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+            <div>
+              <h5 class="fw-bold mb-0">Historial y Control de Citas</h5>
+              <small class="text-muted"
+                >Filtra por clienta, teléfono, estatus o cambia el estado con un clic</small
+              >
+            </div>
+            <button
+              type="button"
+              onclick="openAppointmentModal()"
+              class="btn btn-ln-primary btn-sm px-3 py-2"
+            >
+              <i class="fas fa-plus me-1"></i> Agendar Cita
+            </button>
+          </div>
+
+          <div class="row g-2 mb-3">
+            <div class="col-12 col-md-6">
+              <div class="input-group">
+                <span class="input-group-text bg-white"><i class="fas fa-search text-muted"></i></span>
+                <input
+                  type="text"
+                  id="search-apt-input"
+                  oninput="renderAllAppointmentsList()"
+                  class="form-control"
+                  placeholder="Buscar por clienta, teléfono o procedimiento..."
+                />
+              </div>
+            </div>
+            <div class="col-12 col-md-6 d-flex gap-1 flex-wrap">
+              <button
+                type="button"
+                class="btn btn-sm btn-ln-primary status-filter-btn"
+                data-status="all"
+                onclick="setGlobalStatusFilter('all')"
+              >
+                Todas
+              </button>
+              <button
+                type="button"
+                class="btn btn-sm btn-ln-soft status-filter-btn"
+                data-status="reservada"
+                onclick="setGlobalStatusFilter('reservada')"
+              >
+                Reservadas
+              </button>
+              <button
+                type="button"
+                class="btn btn-sm btn-ln-soft status-filter-btn"
+                data-status="en_proceso"
+                onclick="setGlobalStatusFilter('en_proceso')"
+              >
+                En proceso
+              </button>
+              <button
+                type="button"
+                class="btn btn-sm btn-ln-soft status-filter-btn"
+                data-status="finalizada"
+                onclick="setGlobalStatusFilter('finalizada')"
+              >
+                Finalizadas</button
+              ><button
+                class="btn btn-sm btn-ln-soft status-filter-btn"
+                data-status="confirmada"
+                onclick="setGlobalStatusFilter('confirmada')"
+              >
+                Confirmadas</button
+              ><button
+                class="btn btn-sm btn-ln-soft status-filter-btn"
+                data-status="cancelada"
+                onclick="setGlobalStatusFilter('cancelada')"
+              >
+                Canceladas</button
+              ><button
+                class="btn btn-sm btn-ln-soft status-filter-btn"
+                data-status="ausente"
+                onclick="setGlobalStatusFilter('ausente')"
+              >
+                Ausencias
+              </button>
+            </div>
+          </div>
+
+          <div id="all-appointments-list" class="d-flex flex-column gap-3"></div>
+        </div></div
+    ></template>
+    <script src="vendor/bootstrap.bundle.min.js"></script>
+
+    <script src="js/config/firebase-config.js"></script>
+    <script
+      src="lerch.js"
+      onerror="document.getElementById('status').textContent='Falta lerch.js junto a esta página.'"
+    ></script>
+  </body>
+</html>

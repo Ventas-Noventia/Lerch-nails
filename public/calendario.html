@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Calendario · Lerch Nails</title>
+
+    <!-- Google Fonts: Plus Jakarta Sans & Playfair Display -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,600;0,700;1,600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+
+    <!-- Bootstrap 5.3 CSS -->
+    <link href="vendor/bootstrap.min.css" rel="stylesheet" />
+    <link href="lerch.css" rel="stylesheet" />
+
+    <!-- FontAwesome 6 Free -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" />
+
+    <!-- Firebase 10.12.2 Compat SDK (Auth + Firestore en tiempo real) -->
+    <script src="vendor/firebase-app-compat.js"></script>
+    <script src="vendor/firebase-auth-compat.js"></script>
+    <script src="vendor/firebase-firestore-compat.js"></script>
+
+    <meta name="theme-color" content="#723a50" />
+    <link rel="manifest" href="lerch.webmanifest" />
+  </head>
+  <body data-page="calendar">
+    <div id="loading" role="status" aria-live="polite">
+      <div id="spinner" class="spinner-border mb-3"></div>
+      <p id="status">Verificando sesión…</p>
+      <button hidden id="retry" class="btn btn-ln-primary" onclick="location.reload()">Reintentar</button>
+      <button hidden id="leave" class="btn btn-ln-soft" onclick="handleLogout()">Cerrar sesión</button>
+    </div>
+    <template id="page-content">
+      <div id="view-calendar" class="container-fluid px-3 px-md-4 pt-3">
+        <div class="tools desk-only">
+          <button class="btn btn-ln-soft btn-sm" onclick="columns=!columns;renderDayAgenda()">
+            Alternar lista y columnas
+          </button>
+        </div>
+
+        <!-- Tarjetas de Resumen Rápido del Día -->
+        <div class="row g-2 g-md-3 mb-3">
+          <div class="col-4">
+            <div class="ln-card p-3 text-center">
+              <div class="small text-muted fw-semibold">Citas</div>
+              <div id="kpi-total-today" class="fs-4 fw-extrabold" style="color: var(--ln-primary)">0</div>
+            </div>
+          </div>
+          <div class="col-4">
+            <div class="ln-card p-3 text-center">
+              <div class="small text-muted fw-semibold">Pagado</div>
+              <div id="kpi-deposits-today" class="fs-4 fw-extrabold text-success">$0</div>
+            </div>
+          </div>
+          <div class="col-4">
+            <div class="ln-card p-3 text-center">
+              <div class="small text-muted fw-semibold">Por Cobrar</div>
+              <div id="kpi-balance-today" class="fs-4 fw-extrabold text-dark">$0</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Selector de Semana y Mes -->
+        <div class="ln-card p-3 p-md-4 mb-3">
+          <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+            <div class="d-flex align-items-center gap-2">
+              <button
+                type="button"
+                onclick="toggleMonthCalendar()"
+                class="btn btn-ln-soft btn-sm px-3 py-2 d-flex align-items-center gap-2"
+              >
+                <i class="fas fa-calendar-alt"></i>
+                <span id="calendar-month-title" class="text-capitalize fw-bold">Diciembre 2026</span>
+                <i class="fas fa-chevron-down small"></i>
+              </button>
+              <button
+                type="button"
+                onclick="goToToday()"
+                class="btn btn-sm btn-outline-secondary rounded-3 fw-semibold"
+              >
+                Hoy
+              </button>
+            </div>
+
+            <div class="d-flex align-items-center gap-1">
+              <button
+                type="button"
+                onclick="shiftSelectedDate(-7)"
+                class="btn btn-sm btn-light border rounded-3"
+                title="Semana anterior"
+              >
+                <i class="fas fa-chevron-left"></i>
+              </button>
+              <button
+                type="button"
+                onclick="shiftSelectedDate(7)"
+                class="btn btn-sm btn-light border rounded-3"
+                title="Semana siguiente"
+              >
+                <i class="fas fa-chevron-right"></i>
+              </button>
+            </div>
+          </div>
+
+          <!-- Calendario Mensual Desplegable -->
+          <div id="month-calendar-collapse" class="d-none mb-3 p-3 rounded-4 bg-light border">
+            <div class="row row-cols-7 text-center small fw-bold text-muted mb-2 g-1">
+              <div class="col">Lun</div>
+              <div class="col">Mar</div>
+              <div class="col">Mié</div>
+              <div class="col">Jue</div>
+              <div class="col">Vie</div>
+              <div class="col">Sáb</div>
+              <div class="col">Dom</div>
+            </div>
+            <div id="month-calendar-grid" class="row row-cols-7 g-1"></div>
+          </div>
+
+          <!-- Tira Semanal Responsiva -->
+          <div id="week-strip-grid" class="row row-cols-7 g-1 g-md-2"></div>
+
+          <!-- Filtros de Agenda -->
+          <div class="row g-2 mt-3 pt-3 border-top" style="border-color: var(--ln-border) !important">
+            <div class="col-6 col-md-4">
+              <select
+                id="filter-cal-specialist"
+                onchange="renderDayAgenda()"
+                class="form-select form-select-sm fw-semibold"
+              >
+                <option value="all">Todas las especialistas</option>
+              </select>
+            </div>
+            <div class="col-6 col-md-4">
+              <select
+                id="filter-cal-status"
+                onchange="renderDayAgenda()"
+                class="form-select form-select-sm fw-semibold"
+              >
+                <option value="all">Todos los estatus</option>
+                <option value="reservada">Reservada</option>
+                <option value="en_proceso">En proceso</option>
+                <option value="finalizada">Finalizada</option>
+                <option value="confirmada">Confirmada</option>
+                <option value="cancelada">Cancelada</option>
+                <option value="ausente">No asistió</option>
+              </select>
+            </div>
+            <div class="col-12 col-md-4 text-md-end d-none d-md-block">
+              <button
+                type="button"
+                onclick="openAppointmentModal()"
+                class="btn btn-ln-primary btn-sm px-3 py-2"
+              >
+                <i class="fas fa-plus me-1"></i> Nueva Cita en este día
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Encabezado del Día y Línea de Tiempo / Tarjetas -->
+        <div class="d-flex align-items-center justify-content-between mb-2 px-1">
+          <h6 id="selected-day-label" class="fw-bold text-capitalize mb-0">Martes, 15 de Diciembre</h6>
+          <span
+            id="selected-day-badge"
+            class="badge rounded-pill px-3 py-2"
+            style="background: var(--ln-primary-light); color: var(--ln-primary-dark)"
+            >0 citas</span
+          >
+        </div>
+
+        <div id="day-appointments-container" class="d-flex flex-column gap-3"></div></div
+    ></template>
+    <script src="vendor/bootstrap.bundle.min.js"></script>
+
+    <script src="js/config/firebase-config.js"></script>
+    <script
+      src="lerch.js"
+      onerror="document.getElementById('status').textContent='Falta lerch.js junto a esta página.'"
+    ></script>
+  </body>
+</html>

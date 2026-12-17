@@ -1,0 +1,105 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function owner() { return 'oWxTsfl9e3aRUkR7dLNceMiihVX2'; }
+    function signed() { return request.auth != null; }
+    function role() {
+      return get(/databases/$(database)/documents/lerch_access/$(request.auth.uid)).data;
+    }
+    function admin() {
+      return signed() && (request.auth.uid == owner() || role().role == 'admin');
+    }
+    function desk() { return admin() || (signed() && role().role == 'recepcionista'); }
+    function mine(id) {
+      return signed() && role().role == 'especialista' && role().specialist_id == id;
+    }
+    function validId(id) { return id.matches('^[A-Za-z0-9_-]{1,128}$'); }
+    match /lerch_access/{uid} {
+      allow get: if signed() && (request.auth.uid == uid || admin());
+      allow list: if admin();
+      allow create, update: if admin() && uid != owner() && validId(uid)
+        && request.resource.data.keys().hasOnly(['role','specialist_id'])
+        && (request.resource.data.role in ['admin','recepcionista'] ||
+            (request.resource.data.role == 'especialista'
+             && validId(request.resource.data.specialist_id)
+             && exists(/databases/$(database)/documents/lerch_nails/$(owner())/specialists/$(request.resource.data.specialist_id))));
+      allow delete: if admin() && uid != owner();
+    }
+    match /lerch_nails/{studio} {
+      match /settings/portal { allow get: if studio==owner(); }
+      match /{category}/{key} {
+        allow read: if studio==owner() && desk() && category in ['versions','registers','ledger','plans','blocks','requests'];
+        allow read: if studio==owner() && admin() && category in ['files','audit'];
+        allow write: if studio==owner() && admin() && validId(key) && category in ['plans','blocks','files'];
+      }
+      match /versions/{key} {
+        allow create,update: if studio==owner() && desk() && request.resource.data.n is int;
+      }
+      match /audit/{key} {
+        allow create: if studio==owner() && desk() && request.resource.data.actor==request.auth.uid && request.resource.data.at==request.time;
+      }
+      match /requests/{key} {
+        allow create: if studio==owner() && validId(key)
+          && request.resource.data.keys().hasOnly(['name','phone','date','time','service','created','state'])
+          && request.resource.data.name is string && request.resource.data.name.size()<=80
+          && request.resource.data.phone is string && request.resource.data.phone.size()<=24
+          && request.resource.data['service'] is string && request.resource.data['service'].size()<=100
+          && request.resource.data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+          && request.resource.data.time.matches('^[0-9]{2}:[0-9]{2}$')
+          && request.resource.data.created==request.time && request.resource.data.state=='pendiente'
+          && (desk() || get(/databases/$(database)/documents/lerch_nails/$(studio)/settings/portal).data.enabled==true);
+        allow update: if studio==owner() && desk() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['state'])
+          && request.resource.data.state in ['agendada','archivada'];
+      }
+      match /registers/current {
+        allow create,update: if studio==owner() && desk() && validId(request.resource.data.last)
+          && !exists(/databases/$(database)/documents/lerch_nails/$(studio)/ledger/$(request.resource.data.last))
+          && getAfter(/databases/$(database)/documents/lerch_nails/$(studio)/ledger/$(request.resource.data.last)).data.shift==request.resource.data.shift;
+      }
+      match /ledger/{key} {
+        function entry(){return request.resource.data;}
+        function state(){return getAfter(/databases/$(database)/documents/lerch_nails/$(studio)/registers/current).data;}
+        function prior(){return get(/databases/$(database)/documents/lerch_nails/$(studio)/registers/current).data;}
+        function validShift(){
+          return entry().type=='Apertura'
+            ? ((!exists(/databases/$(database)/documents/lerch_nails/$(studio)/registers/current) || !prior().open)
+              && state().open && state().cash==entry().amount && entry().method=='Efectivo')
+            : (prior().open && prior().shift==entry().shift && state().open==(entry().type!='Cierre')
+              && state().cash==prior().cash+(entry().method=='Efectivo'?entry().amount+entry().get('tip',0):0));
+        }
+        allow create: if studio==owner() && desk() && entry().actor==request.auth.uid && entry().at==request.time
+          && entry().method in ['Efectivo','Tarjeta','Transferencia'] && entry().amount is int
+          && entry().get('tip',0) is int && entry().get('tip',0)>=0
+          && ((entry().type in ['Apertura','Cobro','Anticipo'] && entry().amount>=0)
+            || (entry().type=='Cierre' && entry().amount==0)
+            || (entry().type in ['Gasto','Devolución'] && admin() && entry().amount<0))
+          && state().last==key && state().shift==entry().shift && validShift();
+      }
+      match /appointments/{id} {
+        allow read: if studio == owner() && (desk() || mine(resource.data.specialist_id));
+        allow delete: if false;
+        allow create, update: if studio == owner() && desk() && validId(id)
+          && request.resource.data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+          && request.resource.data.time.matches('^[0-9]{2}:[0-9]{2}$')
+          && request.resource.data.client_name is string && request.resource.data.client_phone is string
+          && request.resource.data.status in ['reservada','confirmada','en_proceso','finalizada','ausente','cancelada']
+          && validId(request.resource.data.specialist_id) && validId(request.resource.data.procedure_id);
+      }
+      match /clients/{id} {
+        allow read: if studio == owner() && desk();
+        allow create: if studio == owner() && desk() && validId(id)
+          && request.resource.data.keys().hasOnly(['name','phone','created'])
+          && request.resource.data.name is string && request.resource.data.phone is string;
+        allow update, delete: if studio == owner() && admin() && validId(id);
+      }
+      match /{group}/{id} {
+        allow read: if studio == owner() && (
+          (desk() && group in ['departments','specialists','procedures','settings']) ||
+          (signed() && group == 'procedures' && role().role == 'especialista') ||
+          (group == 'specialists' && mine(id)));
+        allow write: if studio == owner() && admin() && validId(id)
+          && group in ['departments','specialists','procedures','settings'];
+      }
+    }
+  }
+}

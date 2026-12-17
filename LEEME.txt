@@ -1,0 +1,11 @@
+LERCH NAILS · Agenda del salón
+
+1. Abre la carpeta Lerch-Nails completa en Visual Studio Code.
+2. En public/index.html haz clic derecho y selecciona Open with Live Server.
+3. Entra con tu cuenta de Firebase. El inicio de sesión abre dashboard.html.
+
+El proyecto conserva la configuración web de lech-nails. Las operaciones con una sesión real afectan a tu base de datos. El ZIP no contiene un respaldo de las citas ni de los usuarios.
+
+Si aparece un aviso de permisos, comprueba el perfil en Equipo y las reglas publicadas en Firestore. El archivo firestore.rules incluido no se publica automáticamente. Conserva una copia de las reglas vigentes antes de cambiarlas.
+
+Mantén todos los archivos de public juntos. Las pantallas usan lerch.js y lerch.css. El UID propietario está en lerch.js y firestore.rules. La configuración web se encuentra en public/js/config/firebase-config.js.

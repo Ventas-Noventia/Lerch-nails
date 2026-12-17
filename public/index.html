@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Iniciar sesión · Lerch Nails</title>
+
+    <!-- Google Fonts: Plus Jakarta Sans & Playfair Display -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,600;0,700;1,600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+
+    <!-- Bootstrap 5.3 CSS -->
+    <link href="vendor/bootstrap.min.css" rel="stylesheet" />
+    <link href="lerch.css" rel="stylesheet" />
+
+    <!-- FontAwesome 6 Free -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" />
+
+    <!-- Firebase 10.12.2 Compat SDK (Auth + Firestore en tiempo real) -->
+    <script src="vendor/firebase-app-compat.js"></script>
+    <script src="vendor/firebase-auth-compat.js"></script>
+    <script src="vendor/firebase-firestore-compat.js"></script>
+
+    <meta name="theme-color" content="#723a50" />
+    <link rel="manifest" href="lerch.webmanifest" />
+  </head>
+  <body data-page="login">
+    <div id="loading" role="status" aria-live="polite">
+      <div id="spinner" class="spinner-border mb-3"></div>
+      <p id="status">Verificando sesión…</p>
+      <button hidden id="retry" class="btn btn-ln-primary" onclick="location.reload()">Reintentar</button>
+      <button hidden id="leave" class="btn btn-ln-soft" onclick="handleLogout()">Cerrar sesión</button>
+    </div>
+    <section
+      id="auth-screen"
+      class="auth-wrapper d-none d-flex align-items-center justify-content-center p-3"
+    >
+      <div class="auth-card w-100 p-4 p-md-5" style="max-width: 450px">
+        <div class="text-center mb-4">
+          <span class="ln-logo" role="img" aria-label="Lerch Nails"></span>
+          <p class="text-muted mt-3 mb-0">Agenda del salón</p>
+        </div>
+
+        <div role="alert" id="auth-error" class="alert alert-danger small" hidden></div>
+        <form id="auth-form" onsubmit="handleAuthSubmit(event)">
+          <div class="mb-3">
+            <label class="form-label small fw-bold text-secondary">Correo electrónico</label>
+            <div class="input-group">
+              <span class="input-group-text bg-white border-end-0" style="border-color: var(--ln-border)"
+                ><i class="fas fa-envelope text-muted"></i
+              ></span>
+              <input
+                type="email"
+                id="auth-email"
+                autocomplete="username"
+                class="form-control border-start-0"
+                required
+                placeholder="citas@lerchnails.com"
+              />
+            </div>
+          </div>
+
+          <div class="mb-4">
+            <label class="form-label small fw-bold text-secondary">Contraseña</label>
+            <div class="input-group">
+              <span class="input-group-text bg-white border-end-0" style="border-color: var(--ln-border)"
+                ><i class="fas fa-lock text-muted"></i
+              ></span>
+              <input
+                type="password"
+                id="auth-password"
+                autocomplete="current-password"
+                class="form-control border-start-0"
+                required
+                minlength="6"
+                placeholder="••••••••"
+              />
+            </div>
+          </div>
+
+          <button type="submit" id="auth-submit-btn" disabled class="btn btn-ln-primary w-100 py-2.5 mb-3">
+            <i class="fas fa-arrow-right-to-bracket me-2"></i><span>Ingresar</span>
+          </button>
+        </form>
+        <button class="btn btn-link w-100 text-dark" onclick="resetPass()">Olvidé mi contraseña</button>
+        <hr />
+        <button class="btn btn-ln-soft w-100" hidden id="request-public" onclick="requestForm()">
+          Solicitar cita sin cuenta
+        </button>
+      </div>
+    </section>
+    <script src="vendor/bootstrap.bundle.min.js"></script>
+
+    <script src="js/config/firebase-config.js"></script>
+    <script
+      src="lerch.js"
+      onerror="document.getElementById('status').textContent='Falta lerch.js junto a esta página.'"
+    ></script>
+  </body>
+</html>
