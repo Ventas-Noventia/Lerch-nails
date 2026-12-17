@@ -27,9 +27,11 @@
 
     <meta name="theme-color" content="#723a50" />
     <link rel="manifest" href="lerch.webmanifest" />
+    <link rel="stylesheet" href="modules/studio.css" />
   </head>
   <body data-page="team">
     <div id="loading" role="status" aria-live="polite">
+      <span class="ln-logo"></span>
       <div id="spinner" class="spinner-border mb-3"></div>
       <p id="status">Verificando sesión…</p>
       <button hidden id="retry" class="btn btn-ln-primary" onclick="location.reload()">Reintentar</button>
@@ -77,7 +79,7 @@
             </div>
             <div class="col-lg-3">
               <select class="form-select" id="member-role" aria-label="Perfil" onchange="roleChanged()">
-                <option value="recepcionista">Recepcionista</option>
+                <option value="recepcionista">Gestión de citas</option>
                 <option value="especialista">Especialista</option>
                 <option value="admin">Administrador</option>
               </select>
@@ -136,6 +138,11 @@
     <script src="vendor/bootstrap.bundle.min.js"></script>
 
     <script src="js/config/firebase-config.js"></script>
+    <script src="vendor/firebase-messaging-compat.js"></script>
+    <script src="modules/agenda.js"></script>
+    <script src="modules/reservas.js"></script>
+    <script src="modules/cobros.js"></script>
+    <script src="modules/studio.js"></script>
     <script
       src="lerch.js"
       onerror="document.getElementById('status').textContent='Falta lerch.js junto a esta página.'"

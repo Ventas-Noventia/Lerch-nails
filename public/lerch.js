@@ -54,13 +54,13 @@ let appState = {
   schedules: {
     slotInterval: 30,
     days: {
-      1: { open: true, start: '09:30', end: '19:30' },
-      2: { open: true, start: '09:30', end: '19:30' },
-      3: { open: true, start: '09:30', end: '19:30' },
-      4: { open: true, start: '09:30', end: '19:30' },
-      5: { open: true, start: '09:30', end: '20:00' },
-      6: { open: true, start: '09:00', end: '18:00' },
-      0: { open: false, start: '10:00', end: '15:00' },
+      1: { open: true, start: '08:00', end: '19:30' },
+      2: { open: true, start: '08:00', end: '19:30' },
+      3: { open: true, start: '08:00', end: '19:30' },
+      4: { open: true, start: '08:00', end: '19:30' },
+      5: { open: true, start: '08:00', end: '20:00' },
+      6: { open: true, start: '08:00', end: '18:00' },
+      0: { open: false, start: '08:00', end: '15:00' },
     },
   },
   clients: [],
@@ -248,6 +248,7 @@ function validateClient(name, phone) {
 function renderClients() {
   if (!desk()) return;
   const rows = directory().filter((c) => matchesClient(c, $id('client-search').value));
+  rows.splice(0, rows.length, ...rows.filter(inSegment));
   const c = rows.find((x) => x.id === directoryId) || rows[0];
   const list = $id('client-list');
   list.replaceChildren();
@@ -291,6 +292,10 @@ function renderClients() {
     $id('person-actions').append(button);
   }
   $id('person-actions').insertAdjacentHTML('beforebegin', clientSummary(c));
+  if (admin() && c.saved) {
+    action('Galería', () => gallery(c));
+    action('Tarjeta de visitas', () => loyalty(c));
+  }
   if (admin() && c.saved) action('Expediente', () => dossier(c));
   action('Agendar cita', () => {
     openAppointmentModal();
@@ -303,6 +308,7 @@ function renderClients() {
         const batch = fbDb.batch();
         batch.delete(doc('clients', c.id));
         batch.delete(doc('files', c.id));
+        (await pictures(c)).docs.forEach((x) => batch.delete(x.ref));
         await batch.commit();
       }),
     );
@@ -350,9 +356,9 @@ function renderAccess() {
     const name = appState.specialists.find((s) => s.id === m.specialist_id)?.name;
     row.innerHTML =
       '<strong>' +
-      escapeHtml(name || m.role) +
+      escapeHtml(name || 'Cuenta') +
       '</strong> · ' +
-      escapeHtml(m.role) +
+      escapeHtml(profileLabel(m.role)) +
       '<small class="d-block text-muted">' +
       escapeHtml(m.id) +
       '</small>';
@@ -360,7 +366,7 @@ function renderAccess() {
       const b = document.createElement('button');
       b.className = 'btn btn-link text-danger btn-sm';
       b.textContent = 'Revocar acceso';
-      b.onclick = () => openConfirmDelete('¿Revocar acceso?', m.id, () => accessRef().doc(m.id).delete());
+      b.onclick = () => openConfirmDelete('¿Revocar acceso?', m.id, () => changeProfile(m.id, null));
       row.append(b);
     }
     wrap.append(row);
@@ -381,7 +387,7 @@ async function assignRole(event) {
   if (
     !confirm(
       '¿Asignar ' +
-        role +
+        profileLabel(role) +
         ' ' +
         ($id('staff-link').disabled ? '' : $id('staff-link').selectedOptions[0].text) +
         ' al UID ' +
@@ -390,7 +396,7 @@ async function assignRole(event) {
     )
   )
     return;
-  await accessRef().doc(id).set({ role, specialist_id });
+  await changeProfile(id, { role, specialist_id });
   event.target.reset();
   roleChanged();
   showToast('Perfil asignado');
@@ -449,14 +455,20 @@ async function setupFirestoreListeners() {
                 setSyncStatus(full ? 'Sincronizado' : 'Sincronización pendiente', full);
                 if (!loaded && !confirmed) return;
                 if (key === 'schedules')
-                  appState.schedules = snapshot.data() || JSON.parse(emptyState).schedules;
+                  appState.schedules = withOpening(snapshot.data() || JSON.parse(emptyState).schedules);
                 else {
                   const docs = snapshot.docs || (snapshot.exists ? [snapshot] : []);
-                  appState[key] = docs.map((d) => ({ ...d.data(), id: d.id }));
+                  const records=docs.map(d=>({...d.data(),id:d.id}));
+                  appState[key] = key==='specialists'?records.filter(x=>!receptionOnly(x)):
+                    key==='plans'?records.map(withOpening):records;
                 }
                 loaded = true;
                 resolve();
-                if (mounted) refreshEntireUI();
+                if (mounted) {
+                  refreshEntireUI();
+                  if (['appointments','plans','blocks','schedules'].includes(key) && $id('appointmentModal')?.classList.contains('show'))
+                    refreshAvailableTimes(val('apt-time'));
+                }
               } catch (e) {
                 if (loaded) syncError(e);
                 else reject(e);
@@ -580,6 +592,7 @@ function renderMonthCalendar() {
 }
 
 function renderDayAgenda() {
+  availability();
   const specFilter = document.getElementById('filter-cal-specialist').value;
   const statusFilter = document.getElementById('filter-cal-status').value;
 
@@ -635,15 +648,22 @@ function setGlobalStatusFilter(status) {
 }
 
 function renderAllAppointmentsList() {
+  const person=filterByStaff();
   const q = (document.getElementById('search-apt-input')?.value || '').toLowerCase();
   const filtered = appState.appointments
     .filter((a) => {
+      if (person!=='all' && a.specialist_id!==person) return false;
       if (globalStatusFilter !== 'all' && a.status !== globalStatusFilter) return false;
       if (q) {
         const procName = description(a).toLowerCase();
         return (
           a.client_name.toLowerCase().includes(q) ||
           (a.client_phone || '').toLowerCase().includes(q) ||
+          clean(
+            [folio(a), a.visitNumber, a.date, staff(a.specialist_id), a.notes, a.client_name, procName].join(
+              ' ',
+            ),
+          ).includes(clean(q)) ||
           procName.includes(q)
         );
       }
@@ -651,6 +671,7 @@ function renderAllAppointmentsList() {
     })
     .sort((a, b) => `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`));
 
+  $id('list-count').textContent=filtered.length+(filtered.length===1?' cita':' citas');
   const container = document.getElementById('all-appointments-list');
   container.innerHTML = filtered.length
     ? filtered.map((a) => buildAppointmentCardHtml(a, true)).join('')
@@ -663,6 +684,12 @@ function openAppointmentModal(editId = null) {
   if (!desk()) return;
   const original = appState.appointments.find((a) => a.id === editId);
   editing = original || null;
+  $id('more-dates').replaceChildren();
+  setVal('repeat', 0);
+  setVal('copies', 2);
+  $id('pattern').hidden = !!editing;
+  $id('assignments').innerHTML = '';
+  setVal('reason-cancel', original?.reason || '');
   requestId = '';
   $id('apt-deposit').disabled = !!original;
   $id('deposit-method').hidden = !!original;
@@ -718,6 +745,7 @@ function openAppointmentModal(editId = null) {
     document.getElementById('apt-notes').value = apt.notes || '';
     const savedClient = appState.clients.find((c) => c.id === apt.client_id);
     if (savedClient) chooseClient({ ...savedClient, saved: true });
+    assignments();
     refreshAvailableTimes(apt.time);
   } else {
     document.getElementById('appointmentModalTitle').innerHTML =
@@ -729,6 +757,7 @@ function openAppointmentModal(editId = null) {
     document.getElementById('apt-deposit').value = '';
     document.getElementById('apt-status').value = 'reservada';
     document.getElementById('apt-notes').value = '';
+    assignments();
     refreshAvailableTimes();
   }
 
@@ -736,6 +765,8 @@ function openAppointmentModal(editId = null) {
     .querySelectorAll('#addons input')
     .forEach((x) => (x.parentElement.hidden = x.value === procSel.value));
   updateDepositSummary();
+  reasonVisible();
+  previewSeries();
   bootstrap.Modal.getOrCreateInstance(document.getElementById('appointmentModal')).show();
 }
 
@@ -792,7 +823,7 @@ function checkUpcomingAppointmentsNow() {
     if (alertedAppointmentIds.has(apt.id)) return false;
     const aptMins = timeToMins(apt.time);
     const diff = aptMins - currentTotalMins;
-    return diff >= 0 && diff <= 5; // Falta entre 0 y 5 minutos
+    return diff >= 0 && diff <= pref.lead;
   });
 
   if (upcoming) {
@@ -949,7 +980,8 @@ async function saveProcedure(e) {
     department_id: document.getElementById('proc-dept-id').value,
     name: document.getElementById('proc-name').value.trim(),
     duration: Number(document.getElementById('proc-duration').value),
-    price: Number(document.getElementById('proc-price').value),
+    price: val('proc-price') === '' ? (byId('procedures', id)?.price ?? 0) : Number(val('proc-price')),
+    pending: val('proc-price') === '' ? (byId('procedures', id)?.pending ?? !byId('procedures', id)) : false,
   };
 
   await userRoot().collection('procedures').doc(id).set(data);
@@ -1033,6 +1065,7 @@ async function saveSpecialist(e) {
     active: document.getElementById('spec-active').checked,
   };
 
+  if (receptionOnly(data)) return showToast('Este perfil se administra en Accesos del equipo.');
   if (!data.active && appState.members.some((m) => m.specialist_id === id))
     return showToast('Revoca el acceso en Equipo antes de desactivar la ficha.');
   await userRoot().collection('specialists').doc(id).set(data);
@@ -1061,7 +1094,7 @@ function renderSchedules() {
 
   container.innerHTML = order
     .map((d) => {
-      const cfg = appState.schedules.days[d] || { open: false, start: '09:30', end: '19:30' };
+      const cfg = appState.schedules.days[d] || { open: false, start: '08:00', end: '19:30' };
       return `
       <div class="d-flex align-items-center justify-content-between py-2 border-bottom" style="border-color: var(--ln-border) !important;">
         <div class="form-check form-switch mb-0">
@@ -1167,7 +1200,7 @@ function button(title, fn, primary = false) {
     '<button type="button" class="btn btn-sm ' +
     (primary ? 'btn-ln-primary' : 'btn-ln-soft') +
     '" onclick="' +
-    fn +
+    esc(fn) +
     '">' +
     esc(title) +
     '</button>'
@@ -1241,7 +1274,9 @@ function buildAppointmentCardHtml(a, showDate = false) {
   const [label, color] = Object.hasOwn(statuses, a.status) ? statuses[a.status] : statuses.reservada;
   const id = a.id,
     open = occupies(a) && a.status !== 'finalizada';
-  return `<article class="slot">
+  return `<article class="slot" draggable="${open && desk()}" data-booking="${esc(a.id)}"><small>${esc(folio(a))} ${a.visit ? ' · Visita ' + esc(a.visitNumber || a.visit.slice(3, 10)) : ''}</small>
+${a.reason ? '<p>' + esc(a.reason) + '</p>' : ''}
+${a.status === 'en_proceso' ? '<small data-end="' + (new Date(a.date + 'T' + a.time).getTime() + duration(a) * 60000) + '">En curso</small>' : ''}
  <div class="d-flex align-items-center justify-content-between gap-2 flex-wrap mb-2"><strong>${showDate ? esc(a.date) + ' · ' : ''}${esc(slots(a))}</strong><span class="tag" style="background:${color}">${label}</span></div>
  <h6>${esc(a.client_name)}</h6><p>${esc(description(a))}</p><small>${esc(staff(a.specialist_id))} · ${duration(a)} min</small>
  ${a.notes ? '<p>' + esc(a.notes) + '</p>' : ''}
@@ -1296,6 +1331,7 @@ function onProcedureSelectChange() {
     x.parentElement.hidden = x.value === val('apt-procedure');
     if (x.parentElement.hidden) x.checked = false;
   });
+  assignments();
   updateDepositSummary();
   refreshAvailableTimes(val('apt-time'));
 }
@@ -1346,24 +1382,26 @@ function refreshAvailableTimes(preferred = null) {
   sel.replaceChildren();
   if (!a.date || !a.specialist_id || !a.items.length) return;
   const plan = dayPlan(a.specialist_id, a.date);
+  const days=visitDates(a.date);
   if (plan?.open)
     for (
       let i = timeToMins(plan.start);
-      i + duration(a) <= timeToMins(plan.end);
+      i + Number(a.items[0].duration) <= timeToMins(plan.end);
       i += Math.max(5, Number(appState.schedules.slotInterval) || 30)
     ) {
       a.time = minsToTime(i);
-      if (!blocked(a) && !appState.appointments.some((b) => b.id !== editing?.id && clashes(a, b)))
-        sel.add(new Option(slots(a), a.time));
+      if (days.every(date=>canPlace({...a,date}))) sel.add(new Option(slots(a), a.time));
     }
-  if (preferred) {
+  const available=sel.options.length;
+  if (preferred && available) {
     sel.value = preferred;
     if (!sel.value) sel.add(new Option('Elige otra hora', '', true, true), 0);
   }
   fb.className = 'small mb-3 text-muted';
   fb.textContent = sel.value
     ? 'Duración total de ' + duration(a) + ' min'
-    : sel.options.length
+    : !available && days.length>1 ? 'Sin horario común. Revisa las fechas o cambia de especialista.'
+      : sel.options.length
       ? 'Selecciona una hora disponible'
       : 'Sin horarios disponibles. Cambia el día o la especialista.';
 }
@@ -1395,60 +1433,23 @@ async function writeBooking(id, data) {
   check(a.procedure_id && a.items.length && a.items.every((x) => x.duration > 0), 'Selecciona los servicios');
   check(cost(a) == null || due(a) >= 0, 'El anticipo supera el precio.');
   check(!initial || occupies(a), 'No se puede recibir un anticipo en una cita cancelada.');
-  check(!occupies(a) || !blocked(a), 'El horario está bloqueado.');
+  a.reason = a.status === 'cancelada' ? val('reason-cancel').trim() : '';
+  check(a.status !== 'cancelada' || a.reason, 'Indica el motivo');
+  if (old) a.deposit = old.deposit || 0;
+  if (!old && occupies(a))
+    check(
+      initial >= Math.min(cents(pref.minimum), cost(segments(a)[0]) ?? Infinity),
+      'Revisa el anticipo mínimo del salón.',
+    );
   if (old && paid(old) > 0)
     check(
       a.client_id === old.client_id ||
         (!old.client_id && key === identity(old.client_name, old.client_phone)),
       'No cambies el cliente de una cita con pagos.',
     );
-  const ref = doc('appointments', id),
-    lock = doc('versions', a.date);
-  // La consulta se valida contra la versión del día, incluso al reintentar la transacción.
-  const before = (await lock.get(sourceServer)).data()?.n || 0;
-  if (occupies(a)) {
-    const other = await col('appointments').where('date', '==', a.date).get(sourceServer);
-    check(!other.docs.some((x) => x.id !== id && clashes(a, x.data())), 'Otra cita ocupa ese horario.');
-  }
-  await fbDb.runTransaction(async (tx) => {
-    const current = await tx.get(ref),
-      version = await tx.get(lock);
-    sameRevision(current, old);
-    check((version.data()?.n || 0) === before, 'La agenda cambió. Revisa la hora y guarda de nuevo.');
-    if (source)
-      check(
-        (await tx.get(doc('requests', source))).data()?.state === 'pendiente',
-        'La solicitud ya se atendió.',
-      );
-    if (initial) await movement(tx, { type: 'Anticipo', amount: initial, method, appointment: id });
-    tx.set(lock, { n: before + 1 });
-    if (old && old.date !== a.date)
-      tx.set(doc('versions', old.date), { n: firebase.firestore.FieldValue.increment(1) }, { merge: true });
-    if (!client)
-      tx.set(doc('clients', a.client_id), { name: a.client_name, phone: a.client_phone, created: today() });
-    if (source) tx.update(doc('requests', source), { state: 'agendada' });
-    tx.set(ref, a);
-    audit(tx, (old ? 'Edición' : 'Alta') + ' · ' + statuses[a.status][0] + ' · ' + a.date + ' ' + a.time, id);
-  });
+  await commitVisits(id, draftSeries(a), old, source, client, initial, method);
 }
-function cancelVisit(id) {
-  const a = byId('appointments', id);
-  openConfirmDelete(
-    '¿Cancelar la cita?',
-    paid(a)
-      ? 'Se conservará el anticipo. Administración puede registrar su devolución.'
-      : 'Se liberará el horario y se conservará el historial.',
-    async () => {
-      await fbDb.runTransaction(async (tx) => {
-        const r = doc('appointments', id);
-        sameRevision(await tx.get(r), a);
-        tx.update(r, { status: 'cancelada', rev: (a.rev || 0) + 1, modifiedBy: currentUser.uid });
-        tx.set(doc('versions', a.date), { n: firebase.firestore.FieldValue.increment(1) }, { merge: true });
-        audit(tx, 'Cancelación', id);
-      });
-    },
-  );
-}
+
 // Caja compartida. Cada movimiento es inmutable. Los pagos externos se registran manualmente.
 const drawer = () => byId('registers', 'current') || {};
 const sessionMoves = () => appState.ledger.filter((m) => m.shift === drawer().shift);
@@ -1465,10 +1466,17 @@ async function movement(tx, m) {
     check(state.cash === m.expected, 'El saldo cambió. Revisa el corte.');
     state.open = false;
   }
-  if (m.method === 'Efectivo') state.cash += m.amount + (m.tip || 0);
+  state.cash += portions(m)[0];
   const moveRef = col('ledger').doc();
   tx.set(ref, { ...state, last: moveRef.id, seq: (state.seq || 0) + 1 });
-  tx.set(moveRef, { ...m, actor: currentUser.uid, date: today(), at: stamp(), shift: state.shift });
+  tx.set(moveRef, {
+    ...m,
+    seq: (state.seq || 0) + 1,
+    actor: currentUser.uid,
+    date: today(),
+    at: stamp(),
+    shift: state.shift,
+  });
 }
 function cashAction(type) {
   const close = type === 'Cierre',
@@ -1482,6 +1490,7 @@ function cashAction(type) {
         'cash-value',
         expense ? '' : 0,
       ) +
+      (close ? countNotes() : '') +
       field(expense ? 'Concepto' : 'Observaciones', 'memo', 'text', '', expense ? 'required' : ''),
     async () => {
       const value = cents(val('cash-value'));
@@ -1489,6 +1498,7 @@ function cashAction(type) {
       await fbDb.runTransaction((tx) =>
         movement(tx, {
           type,
+          notesCount: close ? denominations().map(([value, count]) => ({ value, count })) : [],
           amount: close ? 0 : expense ? -value : value,
           method: 'Efectivo',
           note: val('memo').trim(),
@@ -1498,6 +1508,10 @@ function cashAction(type) {
       );
     },
   );
+  if (close) {
+    $id('cash-value').oninput = showDifference;
+    showDifference();
+  }
 }
 function checkout(id) {
   const a = byId('appointments', id);
@@ -1510,7 +1524,7 @@ function checkout(id) {
       amount('Descuento en pesos al liquidar', 'discount', 0) +
       amount('Pago del servicio', 'pay', due(a) / 100) +
       amount('Propina', 'tip', 0) +
-      dropdown('Método', 'method', opts(methods)) +
+      paymentBox() +
       '<div class="alert alert-light mt-3" id="bill"></div><small>Registra únicamente dinero ya recibido. La app no procesa tarjetas ni transferencias.</small>',
     async () => {
       const finish = val('kind') !== 'Abonar',
@@ -1518,6 +1532,13 @@ function checkout(id) {
         amount = cents(val('pay')),
         tip = cents(val('tip')),
         method = val('method');
+      const mix = amounts();
+      check(
+        mix.change >= 0 &&
+          mix.parts.every((n) => n >= 0) &&
+          (method !== 'Combinado' || mix.parts.filter((n) => n > 0).length >= 2),
+        'Revisa los importes y el efectivo recibido.',
+      );
       check(
         finish ? amount + discount === due(a) : amount > 0 && amount < due(a) && !discount && !tip,
         'Revisa el saldo. El abono debe ser parcial y sin descuento ni propina.',
@@ -1526,6 +1547,7 @@ function checkout(id) {
         const ref = doc('appointments', id);
         sameRevision(await tx.get(ref), a);
         await movement(tx, {
+          ...mix,
           type: finish ? 'Cobro' : 'Anticipo',
           amount,
           method,
@@ -1548,13 +1570,10 @@ function checkout(id) {
     },
     'Registrar pago',
   );
-  const refresh = () => {
-    $id('bill').textContent =
-      'Recibir ' +
-      money(cents(val('pay')) + cents(val('tip'))) +
-      ' · Saldo posterior ' +
-      money(due(a) - cents(val('pay')) - cents(val('discount')));
-  };
+  const refresh = () => showBill(a);
+  for (const k of ['by-card', 'by-bank', 'tender', 'method']) $id(k).oninput = refresh;
+  $id('method').onchange = refresh;
+
   $id('kind').onchange = () => {
     const partial = val('kind') === 'Abonar';
     for (const k of ['discount', 'tip']) {
@@ -1595,7 +1614,7 @@ function refund(id) {
   );
 }
 function printDoc(html) {
-  $id('receipt').innerHTML = '<h2>Lerch Nails</h2>' + html;
+  $id('receipt').innerHTML = ticketHeader() + html + '<p>' + esc(pref.footer) + '</p>';
   document.body.classList.add('printing');
   window.print();
   document.body.classList.remove('printing');
@@ -1603,7 +1622,7 @@ function printDoc(html) {
 function ticket(id) {
   const a = byId('appointments', id);
   printDoc(
-    `<p>Comprobante interno · ${esc(a.id)} · ${esc(a.date)}</p><h3>${esc(a.client_name)}</h3>` +
+    `<p>Comprobante interno · ${esc(folio(a))} · ${esc(a.date)}</p><h3>${esc(a.client_name)}</h3>` +
       items(a)
         .map((x) => row(esc(x.name), x.price == null ? 'Pendiente' : money(x.price)))
         .join('') +
@@ -1613,7 +1632,18 @@ function ticket(id) {
       row('Total recibido', money(paid(a) + (a.tip || 0))) +
       appState.ledger
         .filter((m) => m.appointment === id)
-        .map((m) => row(esc(m.date + ' · ' + m.method), money(m.amount + (m.tip || 0))))
+        .map((m) =>
+          row(
+            esc(
+              (m.seq ? 'V-' + m.seq + ' · ' : '') +
+                m.date +
+                ' · ' +
+                paymentDetail(m) +
+                (m.change ? ' · Cambio ' + money(m.change) : ''),
+            ),
+            money(m.amount + (m.tip || 0)),
+          ),
+        )
         .join(''),
   );
 }
@@ -1638,19 +1668,7 @@ function drawCash() {
     ]) +
     panel(
       'Cobros por método',
-      methods
-        .map((k) =>
-          row(
-            k,
-            money(
-              sum(
-                ms.filter((m) => m.method === k),
-                (m) => revenue(m) + (m.tip || 0),
-              ),
-            ),
-          ),
-        )
-        .join(''),
+      methods.map((k) => row(k, money(sum(ms, (m) => perMethod(m, k, true))))).join(''),
     ) +
     panel(
       'Citas por cobrar',
@@ -1659,7 +1677,8 @@ function drawCash() {
         .map((a) => row(esc(a.time + ' · ' + a.client_name), button('Cobrar', "checkout('" + a.id + "')")))
         .join(''),
     ) +
-    panel('Movimientos del turno', movesHtml(ms));
+    panel('Movimientos del turno', movesHtml(ms)) +
+    shifts();
 }
 function movesHtml(ms) {
   return ms
@@ -1668,7 +1687,15 @@ function movesHtml(ms) {
     .map((m) =>
       row(
         esc(
-          [m.date, m.at?.toDate().toLocaleTimeString('es-MX'), m.type, m.method, m.note, m.appointment]
+          [
+            m.seq ? 'V-' + m.seq : '',
+            m.date,
+            m.at?.toDate().toLocaleTimeString('es-MX'),
+            m.type,
+            paymentDetail(m),
+            m.note,
+            m.appointment,
+          ]
             .filter(Boolean)
             .join(' · '),
         ),
@@ -1756,7 +1783,7 @@ function overview() {
       ) + '%'
     : '—';
   $id('summary').innerHTML =
-    `<div class="intro"><div><small>${from} · ${to}</small><h2>${desk() ? 'Resumen del salón' : 'Mis reservas'}</h2></div>${desk() ? button('Nueva cita', 'openAppointmentModal()') : ''}</div>` +
+    `<div class="intro"><div><small>${from} · ${to}</small><h2>${desk() ? 'Resumen de ' + esc(pref.name) + '' : 'Mis reservas'}</h2></div>${desk() ? button('Nueva cita', 'openAppointmentModal()') : ''}</div>` +
     stats([
       ['Citas activas y atendidas', active.length],
       ['Finalizadas', done.length],
@@ -1800,30 +1827,31 @@ function overview() {
       ? incomeChart(ms, from, to) +
         panel(
           'Corte del periodo',
-          methods
-            .map((k) =>
-              row(
-                k,
-                money(
-                  sum(
-                    ms.filter((m) => m.method === k),
-                    revenue,
-                  ),
-                ),
-              ),
-            )
-            .join('') +
+          methods.map((k) => row(k, money(sum(ms, (m) => perMethod(m, k, false))))).join('') +
             '<p class="small mt-2">Cobros por fecha de pago, sin propinas ni fondos de apertura. Citas por fecha del servicio.</p>' +
             movesHtml(ms),
         )
       : '') +
     (admin()
       ? panel(
-          'Actividad de citas',
+          'Historial de actividad',
           appState.audit
             .filter(inside)
             .sort((a, b) => (b.at?.seconds || 0) - (a.at?.seconds || 0))
-            .map((m) => row(esc(m.date + ' · ' + m.action + ' · ' + m.target), esc(m.actor)))
+            .map((m) =>
+              row(
+                esc(
+                  m.date +
+                    ' ' +
+                    (m.at?.toDate().toLocaleTimeString('es-MX') || '') +
+                    ' · ' +
+                    String(m.action).replace(/recepcionista/gi,'Gestión de citas') +
+                    ' · ' +
+                    m.target,
+                ),
+                esc(m.actor),
+              ),
+            )
             .join(''),
         )
       : '');
@@ -1853,7 +1881,7 @@ function customSchedule() {
         days[i] = { open: $id('op' + i).checked, start: val('st' + i), end: val('en' + i) };
         check(!days[i].open || days[i].start < days[i].end, 'Revisa ' + DAY_NAMES[i]);
       }
-      await doc('plans', id).set({ days });
+      await doc('plans', id).set({ days, openingVersion: 31 });
     },
   );
 }
@@ -1904,7 +1932,7 @@ function clientSummary(c) {
       : 0;
   return (
     '<p class="small">' +
-    done.length +
+    completed(c).length +
     ' visitas · ' +
     money(sum(done, paid)) +
     ' pagados · ' +
@@ -1921,7 +1949,7 @@ function clientSummary(c) {
 async function dossier(c) {
   const ref = doc('files', c.id),
     data = (await ref.get(sourceServer)).data() || {};
-  const count = c.visits.filter((a) => a.status === 'finalizada').length;
+  const count = completed(c).length;
   popup(
     'Expediente privado',
     `<p>${esc(c.name)} · ${count} visitas completadas</p>` +
@@ -1987,7 +2015,7 @@ function requestForm(internal = false) {
       opts(serviceNames) +
       '</datalist>' +
       field('Fecha preferida', 'rq-date', 'date', today(), 'required min="' + today() + '"') +
-      field('Hora preferida', 'rq-time', 'time', '10:00') +
+      field('Hora preferida', 'rq-time', 'time', '08:00') +
       '<p class="small text-muted">El salón revisará la disponibilidad. El envío no confirma la cita.</p>',
     async () => {
       const name = val('rq-name').trim(),
@@ -2127,9 +2155,9 @@ function incomeChart(ms, from, to) {
 }
 
 const commonShell =
-  '  <div id="main-app" class="d-none">\n\n    <!-- SIDEBAR PARA ESCRITORIO -->\n    <aside class="app-sidebar d-none d-lg-flex flex-column justify-content-between p-4">\n      <div>\n<div class="mb-3 text-center"><span class="ln-logo" role="img" aria-label="Lerch Nails"></span><div>\n            <span id="sidebar-conn-badge" class="badge rounded-pill bg-warning-subtle text-warning-emphasis" style="font-size: 0.68rem;">Conectando…</span>\n          </div>\n        </div>\n\n        <button type="button" onclick="openAppointmentModal()" class="btn btn-ln-primary w-100 py-2.5 mb-4">\n          <i class="fas fa-plus me-2"></i>Agendar Nueva Cita\n        </button>\n\n        <nav class="d-flex flex-column gap-2"><a href="dashboard.html" class="nav-pill-ln" data-tab="home"><i class="fas fa-chart-simple"></i>Inicio</a>\n          <a href="calendario.html" class="nav-pill-ln" data-tab="calendar">\n            <i class="fas fa-calendar-days fa-fw"></i> Calendario & Agenda\n          </a>\n          <a href="citas.html" class="nav-pill-ln" data-tab="appointments">\n            <i class="fas fa-list-check fa-fw"></i> Todas las Citas\n          </a><a href="caja.html" class="nav-pill-ln desk-only" data-tab="cash"><i class="fas fa-wallet"></i>Caja</a>\n<a href="clientes.html" class="nav-pill-ln" data-tab="clients"><i class="fas fa-address-book fa-fw"></i><span>Clientes</span></a>\n          <a href="servicios.html" class="nav-pill-ln" data-tab="catalog">\n            <i class="fas fa-hand-sparkles fa-fw"></i> Departamentos & Servicios\n          </a>\n          <a href="equipo.html" class="nav-pill-ln" data-tab="team">\n            <i class="fas fa-user-group fa-fw"></i> Especialistas & Horarios\n          </a>\n        </nav>\n      </div>\n\n      <div class="pt-3 border-top" style="border-color: var(--ln-border) !important;">\n        <div class="d-flex align-items-center gap-2 mb-3">\n          <div id="desktop-avatar" class="rounded-circle text-white fw-bold d-flex align-items-center justify-content-center" style="width: 38px; height: 38px; background: var(--ln-primary); font-size: 0.85rem;">LN</div>\n          <div class="overflow-hidden">\n            <div id="desktop-user-name" class="fw-bold small text-truncate">Lerch Admin</div>\n            <div id="desktop-user-email" class="text-muted text-truncate" style="font-size: 0.75rem;">studio@lerchnails.com</div>\n          </div>\n        </div>\n        <div class="d-flex gap-2">\n\n          <button type="button" onclick="handleLogout()" class="btn btn-sm btn-outline-danger rounded-3" title="Cerrar sesión">\n            <i class="fas fa-right-from-bracket"></i>\n          </button>\n        </div>\n      </div>\n    </aside>\n\n    <!-- CONTENIDO PRINCIPAL -->\n    <div class="app-main-content">\n\n      <!-- BARRA SUPERIOR (HEADER) -->\n      <header class="sticky-top bg-white border-bottom px-3 px-md-4 py-3 d-flex align-items-center justify-content-between" style="border-color: var(--ln-border) !important; z-index: 1015;">\n        <div class="d-flex align-items-center gap-2">\n<div><div class="d-lg-none" style="width:145px"><span class="ln-logo" role="img" aria-label="Lerch Nails"></span></div>\n            <h5 id="page-header-title" class="fw-bold mb-0 d-none d-lg-block">Calendario de Citas</h5>\n            <small id="mobile-conn-label" class="text-muted d-lg-none" style="font-size: 0.72rem;">Conectando…</small>\n          </div>\n        </div>\n\n        <div class="d-flex align-items-center gap-2">\n\n          <button type="button" onclick="handleLogout()" class="btn btn-sm btn-light border rounded-3 d-lg-none text-danger" title="Salir">\n            <i class="fas fa-right-from-bracket"></i>\n          </button>\n        </div>\n      </header>\n\n      <!-- BANNER FLOTANTE DE ALERTA URGENTE (5 MINUTOS ANTES DE CITA) -->\n      <div id="urgent-5min-banner" class="d-none mx-3 mx-md-4 mt-3 p-3 rounded-4 text-white urgent-alert-pulse" style="background: linear-gradient(135deg, #be5a78, #8c2f4b);">\n        <div class="d-flex align-items-start justify-content-between gap-3">\n          <div class="d-flex align-items-start gap-3">\n            <div class="rounded-circle bg-white text-danger d-flex align-items-center justify-content-center flex-shrink-0 mt-1" style="width: 42px; height: 42px;">\n              <i class="fas fa-bell fa-beat fs-5" style="color: var(--ln-primary);"></i>\n            </div>\n            <div>\n              <span class="badge bg-white text-dark rounded-pill mb-1 fw-bold">\n                <i class="fas fa-clock me-1 text-danger"></i>AVISO: CITA EN 5 MINUTOS\n              </span>\n              <h6 id="urgent-alert-title" class="fw-bold mb-1">Clienta: Fernanda López · 14:30</h6>\n              <p id="urgent-alert-desc" class="small mb-0 opacity-90">Procedimiento: Gelish + Diseño · Especialista: Lerch</p>\n            </div>\n          </div>\n          <button type="button" onclick="dismissUrgentBanner()" class="btn btn-sm btn-light rounded-pill px-3 fw-bold">\n            Entendido\n          </button>\n        </div>\n      </div>\n<div id="screen"></div>    </div>\n\n    <!-- BOTÓN FLOTANTE MÓVIL (+) -->\n    <button type="button" onclick="openAppointmentModal()" class="btn btn-ln-primary fab-add-btn shadow-lg" aria-label="Nueva cita">\n      <i class="fas fa-plus"></i>\n    </button>\n\n    <!-- BARRA DE NAVEGACIÓN INFERIOR PARA MÓVIL -->\n    <nav class="mobile-bottom-nav" aria-label="Secciones"><a href="dashboard.html" class="mobile-nav-item" data-tab="home"><i class="fas fa-chart-simple"></i>Inicio</a>\n      <a href="calendario.html" class="mobile-nav-item" data-tab="calendar">\n        <i class="fas fa-calendar-days"></i>\n        <span>Calendario</span>\n      </a>\n      <a href="citas.html" class="mobile-nav-item" data-tab="appointments">\n        <i class="fas fa-list-check"></i>\n        <span>Citas</span>\n      </a><a href="caja.html" class="mobile-nav-item desk-only" data-tab="cash"><i class="fas fa-wallet"></i>Caja</a>\n<a href="clientes.html" class="mobile-nav-item" data-tab="clients"><i class="fas fa-address-book fa-fw"></i><span>Clientes</span></a>\n      <a href="servicios.html" class="mobile-nav-item" data-tab="catalog">\n        <i class="fas fa-hand-sparkles"></i>\n        <span>Servicios</span>\n      </a>\n      <a href="equipo.html" class="mobile-nav-item" data-tab="team">\n        <i class="fas fa-user-group"></i>\n        <span>Equipo</span>\n      </a>\n    </nav></div>';
+  '  <div id="main-app" class="d-none">\n\n    <!-- SIDEBAR PARA ESCRITORIO -->\n    <aside class="app-sidebar d-none d-lg-flex flex-column justify-content-between p-4">\n      <div>\n<div class="mb-3 text-center"><span class="ln-logo" role="img" aria-label="Lerch Nails"></span><div>\n            <span id="sidebar-conn-badge" class="badge rounded-pill bg-warning-subtle text-warning-emphasis" style="font-size: 0.68rem;">Conectando…</span>\n          </div>\n        </div>\n\n        <button type="button" onclick="openAppointmentModal()" class="btn btn-ln-primary w-100 py-2.5 mb-4">\n          <i class="fas fa-plus me-2"></i>Agendar Nueva Cita\n        </button>\n\n        <nav class="d-flex flex-column gap-2"><a href="dashboard.html" class="nav-pill-ln" data-tab="home"><i class="fas fa-chart-simple"></i>Inicio</a>\n          <a href="calendario.html" class="nav-pill-ln" data-tab="calendar">\n            <i class="fas fa-calendar-days fa-fw"></i> Calendario & Agenda\n          </a>\n          <a href="citas.html" class="nav-pill-ln" data-tab="appointments">\n            <i class="fas fa-list-check fa-fw"></i> Todas las Citas\n          </a><a href="caja.html" class="nav-pill-ln desk-only" data-tab="cash"><i class="fas fa-wallet"></i>Caja</a>\n<a href="clientes.html" class="nav-pill-ln" data-tab="clients"><i class="fas fa-address-book fa-fw"></i><span>Clientes</span></a>\n          <a href="servicios.html" class="nav-pill-ln" data-tab="catalog">\n            <i class="fas fa-hand-sparkles fa-fw"></i> Departamentos & Servicios\n          </a>\n          <a href="equipo.html" class="nav-pill-ln" data-tab="team">\n            <i class="fas fa-user-group fa-fw"></i> Especialistas & Horarios\n          </a>\n        </nav>\n      </div>\n\n      <div class="pt-3 border-top" style="border-color: var(--ln-border) !important;">\n        <div class="d-flex align-items-center gap-2 mb-3">\n          <div id="desktop-avatar" class="rounded-circle text-white fw-bold d-flex align-items-center justify-content-center" style="width: 38px; height: 38px; background: var(--ln-primary); font-size: 0.85rem;">LN</div>\n          <div class="overflow-hidden">\n            <div id="desktop-user-name" class="fw-bold small text-truncate">Lerch Admin</div>\n            <div id="desktop-user-email" class="text-muted text-truncate" style="font-size: 0.75rem;">studio@lerchnails.com</div>\n          </div>\n        </div>\n        <div class="d-flex gap-2">\n\n          <button type="button" onclick="handleLogout()" class="btn btn-sm btn-outline-danger rounded-3" title="Cerrar sesión">\n            <i class="fas fa-right-from-bracket"></i>\n          </button>\n        </div>\n      </div>\n    </aside>\n\n    <!-- CONTENIDO PRINCIPAL -->\n    <div class="app-main-content">\n\n      <!-- BARRA SUPERIOR (HEADER) -->\n      <header class="sticky-top bg-white border-bottom px-3 px-md-4 py-3 d-flex align-items-center justify-content-between" style="border-color: var(--ln-border) !important; z-index: 1015;">\n        <div class="d-flex align-items-center gap-2">\n<div><div class="d-lg-none" style="width:145px"><span class="ln-logo" role="img" aria-label="Lerch Nails"></span></div>\n            <h5 id="page-header-title" class="fw-bold mb-0 d-none d-lg-block">Calendario de Citas</h5>\n            <small id="mobile-conn-label" class="text-muted d-lg-none" style="font-size: 0.72rem;">Conectando…</small>\n          </div>\n        </div>\n\n        <div class="d-flex align-items-center gap-2">\n\n          <button type="button" onclick="handleLogout()" class="btn btn-sm btn-light border rounded-3 d-lg-none text-danger" title="Salir">\n            <i class="fas fa-right-from-bracket"></i>\n          </button>\n        </div>\n      </header>\n\n      <!-- BANNER FLOTANTE DE ALERTA URGENTE (5 MINUTOS ANTES DE CITA) -->\n      <div id="urgent-5min-banner" class="d-none mx-3 mx-md-4 mt-3 p-3 rounded-4 text-white urgent-alert-pulse" style="background: linear-gradient(135deg, #be5a78, #8c2f4b);">\n        <div class="d-flex align-items-start justify-content-between gap-3">\n          <div class="d-flex align-items-start gap-3">\n            <div class="rounded-circle bg-white text-danger d-flex align-items-center justify-content-center flex-shrink-0 mt-1" style="width: 42px; height: 42px;">\n              <i class="fas fa-bell fa-beat fs-5" style="color: var(--ln-primary);"></i>\n            </div>\n            <div>\n              <span class="badge bg-white text-dark rounded-pill mb-1 fw-bold">\n                <i class="fas fa-clock me-1 text-danger"></i>PRÓXIMA CITA\n              </span>\n              <h6 id="urgent-alert-title" class="fw-bold mb-1">Clienta: Fernanda López · 14:30</h6>\n              <p id="urgent-alert-desc" class="small mb-0 opacity-90">Procedimiento: Gelish + Diseño · Especialista: Lerch</p>\n            </div>\n          </div>\n          <button type="button" onclick="dismissUrgentBanner()" class="btn btn-sm btn-light rounded-pill px-3 fw-bold">\n            Entendido\n          </button>\n        </div>\n      </div>\n<div id="screen"></div>    </div>\n\n    <!-- BOTÓN FLOTANTE MÓVIL (+) -->\n    <button type="button" onclick="openAppointmentModal()" class="btn btn-ln-primary fab-add-btn shadow-lg" aria-label="Nueva cita">\n      <i class="fas fa-plus"></i>\n    </button>\n\n    <!-- BARRA DE NAVEGACIÓN INFERIOR PARA MÓVIL -->\n    <nav class="mobile-bottom-nav" aria-label="Secciones"><a href="dashboard.html" class="mobile-nav-item" data-tab="home"><i class="fas fa-chart-simple"></i>Inicio</a>\n      <a href="calendario.html" class="mobile-nav-item" data-tab="calendar">\n        <i class="fas fa-calendar-days"></i>\n        <span>Calendario</span>\n      </a>\n      <a href="citas.html" class="mobile-nav-item" data-tab="appointments">\n        <i class="fas fa-list-check"></i>\n        <span>Citas</span>\n      </a><a href="caja.html" class="mobile-nav-item desk-only" data-tab="cash"><i class="fas fa-wallet"></i>Caja</a>\n<a href="clientes.html" class="mobile-nav-item" data-tab="clients"><i class="fas fa-address-book fa-fw"></i><span>Clientes</span></a>\n      <a href="servicios.html" class="mobile-nav-item" data-tab="catalog">\n        <i class="fas fa-hand-sparkles"></i>\n        <span>Servicios</span>\n      </a>\n      <a href="equipo.html" class="mobile-nav-item" data-tab="team">\n        <i class="fas fa-user-group"></i>\n        <span>Equipo</span>\n      </a>\n    </nav></div>';
 const commonDialogs =
-  '<div id="receipt"></div><div class="modal fade" id="extras" tabindex="-1"><div class="modal-dialog modal-dialog-centered modal-dialog-scrollable"><form class="modal-content rounded-4" id="extra-form"><div class="modal-header"><h4 id="extra-title" class="brand-serif"></h4><button class="btn-close" type="button" data-bs-dismiss="modal" aria-label="Cerrar"></button></div><div id="extra-content" class="modal-body"></div><div class="modal-footer"><button type="button" class="btn btn-light" data-bs-dismiss="modal">Cerrar</button><button id="extra-save" type="submit" class="btn btn-ln-primary">Guardar</button></div></form></div></div>\n\n  <!-- ========================================================================\n       MODALES BOOTSTRAP 5\n       ======================================================================== -->\n\n  <!-- MODAL 1: AGENDAR / EDITAR CITA -->\n  <div class="modal fade" id="appointmentModal" tabindex="-1" aria-hidden="true">\n    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">\n      <div class="modal-content rounded-4 border-0 shadow-lg">\n        <div class="modal-header border-bottom" style="border-color: var(--ln-border) !important;">\n          <h5 class="modal-title fw-bold" id="appointmentModalTitle">\n            <i class="fas fa-calendar-plus me-2" style="color: var(--ln-primary);"></i>Agendar Cita\n          </h5>\n          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>\n        </div>\n        <form id="appointment-form" onsubmit="saveAppointment(event)">\n          <div class="modal-body p-4">\n            <input type="hidden" id="apt-id" />\n\n            <!-- Procedimiento (Lista) -->\n            <div class="mb-3">\n              <label class="form-label small fw-bold">Procedimiento <span class="text-danger">*</span></label>\n              <select id="apt-procedure" onchange="onProcedureSelectChange()" class="form-select fw-semibold" required></select><details class="mt-2"><summary>Agregar más servicios</summary><div id="addons" onchange="onProcedureSelectChange()"></div></details>\n            </div>\n\n            <!-- Especialista que lo realizará -->\n            <div class="mb-3">\n              <label class="form-label small fw-bold">Especialista que lo realizará <span class="text-danger">*</span></label>\n              <select id="apt-specialist" onchange="refreshAvailableTimes()" class="form-select fw-semibold" required></select>\n            </div>\n\n            <!-- Fecha y Horario -->\n            <div class="row g-2 mb-3">\n              <div class="col-6">\n                <label class="form-label small fw-bold">Fecha <span class="text-danger">*</span></label>\n                <input type="date" id="apt-date" onchange="refreshAvailableTimes()" class="form-control fw-semibold" required />\n              </div>\n              <div class="col-6">\n                <label class="form-label small fw-bold">Horario <span class="text-danger">*</span></label>\n                <select id="apt-time" class="form-select fw-semibold" required></select>\n              </div>\n            </div>\n\n            <div id="availability-feedback" class="alert alert-success py-2 px-3 small rounded-3 mb-3">\n              <i class="fas fa-circle-check me-1"></i> Horario disponible.\n            </div>\n\n            <!-- Nombre de la clienta y Teléfono -->\n            <div class="mb-3">\n              <label class="form-label small fw-bold">Nombre de la clienta <span class="text-danger">*</span></label>\n              <div class="input-group">\n                <span class="input-group-text bg-white"><i class="fas fa-user text-muted"></i></span>\n                <input type="text" id="apt-client-name" autocomplete="off" oninput="suggestClients()" class="form-control" required placeholder="Ej. Mariana Hernández" />\n              </div>\n<div id="matches" class="list-group mt-2"></div><small class="text-muted">Al agendar se guardará el contacto. Un teléfono diferente crea otra ficha.</small>            </div>\n\n            <div class="row g-2 mb-3">\n              <div class="col-6">\n                <label class="form-label small fw-bold">Número telefónico <span class="text-danger">*</span></label>\n                <div class="input-group">\n                  <span class="input-group-text bg-white"><i class="fas fa-phone text-muted"></i></span>\n                  <input type="tel" id="apt-client-phone" class="form-control" required placeholder="55 1234 5678" />\n                </div>\n              </div>\n              <div class="col-6">\n                <label class="form-label small fw-bold">Anticipo ($ Opcional)</label>\n                <div class="input-group">\n                  <span class="input-group-text bg-white fw-bold text-success">$</span>\n                  <input type="number" id="apt-deposit" oninput="updateDepositSummary()" min="0" step="0.01" class="form-control" placeholder="0" />\n                </div>\n              </div>\n            </div><select class="form-select mb-2" aria-label="Método del anticipo" id="deposit-method"><option>Efectivo</option><option>Tarjeta</option><option>Transferencia</option></select><small>Los abonos posteriores se registran desde Cobrar.</small>\n\n            <!-- Resumen de costo y saldo -->\n            <div class="p-3 rounded-3 mb-3 d-flex justify-content-between align-items-center" style="background: var(--ln-primary-light);">\n              <div>\n                <div class="small text-muted">Total: <strong id="summary-price">$0</strong></div>\n                <div class="small text-success">Pagado: <strong id="summary-deposit">$0</strong></div>\n              </div>\n              <div class="text-end">\n                <span class="small text-muted d-block">Saldo restante</span>\n                <strong id="summary-balance" class="fs-5" style="color: var(--ln-primary-dark);">$0</strong>\n              </div>\n            </div>\n\n            <!-- Estatus de la cita -->\n            <div class="mb-3">\n              <label class="form-label small fw-bold">Estatus de la cita <span class="text-danger">*</span></label>\n              <select id="apt-status" class="form-select fw-bold">\n                <option value="reservada">🟡 Reservada</option>\n                <option value="en_proceso">🔵 En proceso</option>\n<option value="confirmada">Confirmada</option><option value="cancelada">Cancelada</option><option value="ausente">No asistió</option>\n              </select>\n            </div>\n\n            <!-- Notas opcionales -->\n            <div>\n              <label class="form-label small fw-bold">Notas / Diseño (Opcional)</label>\n              <input type="text" id="apt-notes" class="form-control" placeholder="Ej. Efecto aura rosa, retiro previo..." />\n            </div>\n          </div>\n\n          <div class="modal-footer border-top" style="border-color: var(--ln-border) !important;">\n            <button type="button" class="btn btn-light rounded-3 fw-semibold" data-bs-dismiss="modal">Cancelar</button>\n            <button type="submit" class="btn btn-ln-primary px-4">\n              <i class="fas fa-check me-1"></i> Guardar Cita\n            </button>\n          </div>\n        </form>\n      </div>\n    </div>\n  </div>\n\n  <!-- MODAL 2: DEPARTAMENTO (CRUD) -->\n  <div class="modal fade" id="departmentModal" tabindex="-1" aria-hidden="true">\n    <div class="modal-dialog modal-dialog-centered">\n      <div class="modal-content rounded-4 border-0 shadow">\n        <div class="modal-header">\n          <h5 class="modal-title fw-bold" id="deptModalTitle">Departamento</h5>\n          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>\n        </div>\n        <form onsubmit="saveDepartment(event)">\n          <div class="modal-body p-4">\n            <input type="hidden" id="dept-id" />\n            <div class="mb-3">\n              <label class="form-label small fw-bold">Nombre del Departamento</label>\n              <input type="text" id="dept-name" class="form-control" required placeholder="Ej. Uñas Acrílicas & Gel" />\n            </div>\n            <div class="row g-2">\n              <div class="col-6">\n                <label class="form-label small fw-bold">Color</label>\n                <input type="color" id="dept-color" class="form-control form-control-color w-100" value="#be5a78" />\n              </div>\n              <div class="col-6">\n                <label class="form-label small fw-bold">Icono FontAwesome</label>\n                <select id="dept-icon" class="form-select">\n                  <option value="fa-hand-sparkles">Uñas / Manicura</option>\n                  <option value="fa-spa">Spa / Pedicura</option>\n                  <option value="fa-wand-magic-sparkles">Alaciado / Cabello</option>\n                  <option value="fa-eye">Pestañas / Cejas</option>\n                </select>\n              </div>\n            </div>\n          </div>\n          <div class="modal-footer">\n            <button type="button" class="btn btn-light rounded-3" data-bs-dismiss="modal">Cancelar</button>\n            <button type="submit" class="btn btn-ln-primary px-4">Guardar</button>\n          </div>\n        </form>\n      </div>\n    </div>\n  </div>\n\n  <!-- MODAL 3: PROCEDIMIENTO / CATEGORÍA (CRUD) -->\n  <div class="modal fade" id="procedureModal" tabindex="-1" aria-hidden="true">\n    <div class="modal-dialog modal-dialog-centered">\n      <div class="modal-content rounded-4 border-0 shadow">\n        <div class="modal-header">\n          <h5 class="modal-title fw-bold" id="procModalTitle">Procedimiento</h5>\n          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>\n        </div>\n        <form onsubmit="saveProcedure(event)">\n          <div class="modal-body p-4">\n            <input type="hidden" id="proc-id" />\n            <div class="mb-3">\n              <label class="form-label small fw-bold">Departamento</label>\n              <select id="proc-dept-id" class="form-select" required></select>\n            </div>\n            <div class="mb-3">\n              <label class="form-label small fw-bold">Nombre del Procedimiento</label>\n              <input type="text" id="proc-name" class="form-control" required placeholder="Ej. Set Escultural + Gelish" />\n            </div>\n            <div class="row g-2">\n              <div class="col-6">\n                <label class="form-label small fw-bold">Duración (minutos)</label>\n                <select id="proc-duration" class="form-select">\n                  <option value="30">30 min</option>\n                  <option value="60" selected>60 min (1 hr)</option>\n                  <option value="90">90 min (1.5 hrs)</option>\n                  <option value="120">120 min (2 hrs)</option>\n                  <option value="180">180 min (3 hrs)</option>\n                </select>\n              </div>\n              <div class="col-6">\n                <label class="form-label small fw-bold">Precio ($ MXN)</label>\n                <input type="number" id="proc-price" min="0" step="0.01" class="form-control" required placeholder="450" />\n              </div>\n            </div>\n          </div>\n          <div class="modal-footer">\n            <button type="button" class="btn btn-light rounded-3" data-bs-dismiss="modal">Cancelar</button>\n            <button type="submit" class="btn btn-ln-primary px-4">Guardar</button>\n          </div>\n        </form>\n      </div>\n    </div>\n  </div>\n\n  <!-- MODAL 4: ESPECIALISTA / PERFIL (CRUD) -->\n  <div class="modal fade" id="specialistModal" tabindex="-1" aria-hidden="true">\n    <div class="modal-dialog modal-dialog-centered">\n      <div class="modal-content rounded-4 border-0 shadow">\n        <div class="modal-header">\n          <h5 class="modal-title fw-bold" id="specModalTitle">Perfil de Especialista</h5>\n          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>\n        </div>\n        <form onsubmit="saveSpecialist(event)">\n          <div class="modal-body p-4">\n            <input type="hidden" id="spec-id" />\n            <div class="mb-3">\n              <label class="form-label small fw-bold">Nombre de la especialista</label>\n              <input type="text" id="spec-name" class="form-control" required placeholder="Ej. Lerch" />\n            </div>\n            <div class="row g-2 mb-3">\n              <div class="col-7">\n                <label class="form-label small fw-bold">Especialidad / Rol</label>\n                <input type="text" id="spec-role" class="form-control" required placeholder="Ej. Master Nail Artist" />\n              </div>\n              <div class="col-5">\n                <label class="form-label small fw-bold">Departamento</label>\n                <select id="spec-dept-id" class="form-select"></select>\n              </div>\n            </div>\n            <div class="d-flex align-items-center justify-content-between p-3 rounded-3 bg-light">\n              <div class="d-flex align-items-center gap-2">\n                <input type="color" id="spec-color" class="form-control form-control-color" value="#be5a78" />\n                <span class="small fw-bold">Color en agenda</span>\n              </div>\n              <div class="form-check form-switch">\n                <input class="form-check-input" type="checkbox" id="spec-active" checked />\n                <label class="form-check-label small fw-bold" for="spec-active">Activa</label>\n              </div>\n            </div>\n          </div>\n          <div class="modal-footer">\n            <button type="button" class="btn btn-light rounded-3" data-bs-dismiss="modal">Cancelar</button>\n            <button type="submit" class="btn btn-ln-primary px-4">Guardar Perfil</button>\n          </div>\n        </form>\n      </div>\n    </div>\n  </div>\n\n<div class="modal fade" id="person-modal" tabindex="-1">\n<div class="modal-dialog modal-dialog-centered"><form class="modal-content p-4" id="person-form">\n<h4 class="brand-serif">Datos del cliente</h4>\n<label class="my-2">Nombre<input id="person-name" class="form-control" required maxlength="120"></label>\n<label class="my-2">Teléfono<input type="tel" id="person-phone" class="form-control" required></label>\n<div class="d-flex gap-2 mt-3"><button type="button" class="btn btn-light" data-bs-dismiss="modal">Cancelar</button>\n<button class="btn btn-ln-primary">Guardar cliente</button></div>\n</form></div></div>\n  <!-- MODAL 6: CONFIRMACIÓN DE ELIMINACIÓN -->\n  <div class="modal fade" id="confirmDeleteModal" tabindex="-1" aria-hidden="true">\n    <div class="modal-dialog modal-dialog-centered modal-sm">\n      <div class="modal-content rounded-4 border-0 shadow text-center p-3">\n        <div class="modal-body">\n          <div class="rounded-circle bg-danger-subtle text-danger d-inline-flex align-items-center justify-content-center mb-3" style="width: 52px; height: 52px;">\n            <i class="fas fa-trash-can fs-4"></i>\n          </div>\n          <h6 class="fw-bold" id="confirm-delete-title">¿Eliminar registro?</h6>\n          <p class="small text-muted mb-4" id="confirm-delete-text">Esta acción no se puede deshacer.</p>\n          <div class="d-flex gap-2">\n            <button type="button" class="btn btn-light flex-fill rounded-3 fw-semibold" data-bs-dismiss="modal">Cancelar</button>\n            <button type="button" id="confirm-delete-btn" class="btn btn-danger flex-fill rounded-3 fw-semibold">Eliminar</button>\n          </div>\n        </div>\n      </div>\n    </div>\n  </div>\n\n  <!-- TOAST DE NOTIFICACIONES -->\n  <div class="toast-container position-fixed top-0 end-0 p-3" style="z-index: 1090;">\n    <div id="liveToast" class="toast align-items-center text-bg-dark border-0 rounded-4 shadow" role="alert" aria-live="assertive" aria-atomic="true">\n      <div class="d-flex">\n        <div class="toast-body fw-semibold small" id="toast-body-text">Listo</div>\n        <button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast"></button>\n      </div>\n    </div>\n  </div>\n';
+  '<div id="receipt"></div><div class="modal fade" id="extras" tabindex="-1"><div class="modal-dialog modal-dialog-centered modal-dialog-scrollable"><form class="modal-content rounded-4" id="extra-form"><div class="modal-header"><h4 id="extra-title" class="brand-serif"></h4><button class="btn-close" type="button" data-bs-dismiss="modal" aria-label="Cerrar"></button></div><div id="extra-content" class="modal-body"></div><div class="modal-footer"><button type="button" class="btn btn-light" data-bs-dismiss="modal">Cerrar</button><button id="extra-save" type="submit" class="btn btn-ln-primary">Guardar</button></div></form></div></div>\n\n  <!-- ========================================================================\n       MODALES BOOTSTRAP 5\n       ======================================================================== -->\n\n  <!-- MODAL 1: AGENDAR / EDITAR CITA -->\n  <div class="modal fade" id="appointmentModal" tabindex="-1" aria-hidden="true">\n    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">\n      <div class="modal-content rounded-4 border-0 shadow-lg">\n        <div class="modal-header border-bottom" style="border-color: var(--ln-border) !important;">\n          <h5 class="modal-title fw-bold" id="appointmentModalTitle">\n            <i class="fas fa-calendar-plus me-2" style="color: var(--ln-primary);"></i>Agendar Cita\n          </h5>\n          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>\n        </div>\n        <form id="appointment-form" onsubmit="saveAppointment(event)">\n          <div class="modal-body p-4">\n            <input type="hidden" id="apt-id" />\n\n            <!-- Procedimiento (Lista) -->\n            <div class="mb-3">\n              <label class="form-label small fw-bold">Procedimiento <span class="text-danger">*</span></label>\n              <select id="apt-procedure" onchange="onProcedureSelectChange()" class="form-select fw-semibold" required></select><details class="mt-2"><summary>Agregar más servicios</summary><div id="addons" onchange="onProcedureSelectChange()"></div></details>\n            </div>\n\n            <!-- Especialista que lo realizará -->\n            <div class="mb-3">\n              <label class="form-label small fw-bold">Especialista que lo realizará <span class="text-danger">*</span></label>\n              <select id="apt-specialist" onchange="refreshAvailableTimes()" class="form-select fw-semibold" required></select>\n            </div>\n\n            <!-- Fecha y Horario -->\n            <div class="row g-2 mb-3">\n              <div class="col-6">\n                <label class="form-label small fw-bold">Fecha <span class="text-danger">*</span></label>\n                <input type="date" id="apt-date" onchange="refreshAvailableTimes()" class="form-control fw-semibold" required />\n              </div>\n              <div class="col-6">\n                <label class="form-label small fw-bold">Horario <span class="text-danger">*</span></label>\n                <select id="apt-time" class="form-select fw-semibold" required></select>\n              </div>\n            </div>\n\n            <div id="availability-feedback" class="alert alert-success py-2 px-3 small rounded-3 mb-3">\n              <i class="fas fa-circle-check me-1"></i> Horario disponible.\n            </div>\n\n            <!-- Nombre de la clienta y Teléfono -->\n            <div class="mb-3">\n              <label class="form-label small fw-bold">Nombre de la clienta <span class="text-danger">*</span></label>\n              <div class="input-group">\n                <span class="input-group-text bg-white"><i class="fas fa-user text-muted"></i></span>\n                <input type="text" id="apt-client-name" autocomplete="off" oninput="suggestClients()" class="form-control" required placeholder="Ej. Mariana Hernández" />\n              </div>\n<div id="matches" class="list-group mt-2"></div><small class="text-muted">Al agendar se guardará el contacto. Un teléfono diferente crea otra ficha.</small>            </div>\n\n            <div class="row g-2 mb-3">\n              <div class="col-6">\n                <label class="form-label small fw-bold">Número telefónico <span class="text-danger">*</span></label>\n                <div class="input-group">\n                  <span class="input-group-text bg-white"><i class="fas fa-phone text-muted"></i></span>\n                  <input type="tel" id="apt-client-phone" class="form-control" required placeholder="55 1234 5678" />\n                </div>\n              </div>\n              <div class="col-6">\n                <label class="form-label small fw-bold">Anticipo ($ Opcional)</label>\n                <div class="input-group">\n                  <span class="input-group-text bg-white fw-bold text-success">$</span>\n                  <input type="number" id="apt-deposit" oninput="updateDepositSummary()" min="0" step="0.01" class="form-control" placeholder="0" />\n                </div>\n              </div>\n            </div><select class="form-select mb-2" aria-label="Método del anticipo" id="deposit-method"><option>Efectivo</option><option>Tarjeta</option><option>Transferencia</option></select><small>Los abonos posteriores se registran desde Cobrar.</small>\n\n            <!-- Resumen de costo y saldo -->\n            <div class="p-3 rounded-3 mb-3 d-flex justify-content-between align-items-center" style="background: var(--ln-primary-light);">\n              <div>\n                <div class="small text-muted">Total: <strong id="summary-price">$0</strong></div>\n                <div class="small text-success">Pagado: <strong id="summary-deposit">$0</strong></div>\n              </div>\n              <div class="text-end">\n                <span class="small text-muted d-block">Saldo restante</span>\n                <strong id="summary-balance" class="fs-5" style="color: var(--ln-primary-dark);">$0</strong>\n              </div>\n            </div>\n\n            <!-- Estatus de la cita -->\n            <div class="mb-3">\n              <label class="form-label small fw-bold">Estatus de la cita <span class="text-danger">*</span></label>\n              <select id="apt-status" class="form-select fw-bold">\n                <option value="reservada">🟡 Reservada</option>\n                <option value="en_proceso">🔵 En proceso</option>\n<option value="confirmada">Confirmada</option><option value="cancelada">Cancelada</option><option value="ausente">No asistió</option>\n              </select>\n            </div>\n\n            <!-- Notas opcionales -->\n            <div>\n              <label class="form-label small fw-bold">Notas / Diseño (Opcional)</label>\n              <input type="text" id="apt-notes" class="form-control" placeholder="Ej. Efecto aura rosa, retiro previo..." />\n            </div>\n          </div>\n\n          <div class="modal-footer border-top" style="border-color: var(--ln-border) !important;">\n            <button type="button" class="btn btn-light rounded-3 fw-semibold" data-bs-dismiss="modal">Cancelar</button>\n            <button type="submit" class="btn btn-ln-primary px-4">\n              <i class="fas fa-check me-1"></i> Guardar Cita\n            </button>\n          </div>\n        </form>\n      </div>\n    </div>\n  </div>\n\n  <!-- MODAL 2: DEPARTAMENTO (CRUD) -->\n  <div class="modal fade" id="departmentModal" tabindex="-1" aria-hidden="true">\n    <div class="modal-dialog modal-dialog-centered">\n      <div class="modal-content rounded-4 border-0 shadow">\n        <div class="modal-header">\n          <h5 class="modal-title fw-bold" id="deptModalTitle">Departamento</h5>\n          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>\n        </div>\n        <form onsubmit="saveDepartment(event)">\n          <div class="modal-body p-4">\n            <input type="hidden" id="dept-id" />\n            <div class="mb-3">\n              <label class="form-label small fw-bold">Nombre del Departamento</label>\n              <input type="text" id="dept-name" class="form-control" required placeholder="Ej. Uñas Acrílicas & Gel" />\n            </div>\n            <div class="row g-2">\n              <div class="col-6">\n                <label class="form-label small fw-bold">Color</label>\n                <input type="color" id="dept-color" class="form-control form-control-color w-100" value="#be5a78" />\n              </div>\n              <div class="col-6">\n                <label class="form-label small fw-bold">Icono FontAwesome</label>\n                <select id="dept-icon" class="form-select">\n                  <option value="fa-hand-sparkles">Uñas / Manicura</option>\n                  <option value="fa-spa">Spa / Pedicura</option>\n                  <option value="fa-wand-magic-sparkles">Alaciado / Cabello</option>\n                  <option value="fa-eye">Pestañas / Cejas</option>\n                </select>\n              </div>\n            </div>\n          </div>\n          <div class="modal-footer">\n            <button type="button" class="btn btn-light rounded-3" data-bs-dismiss="modal">Cancelar</button>\n            <button type="submit" class="btn btn-ln-primary px-4">Guardar</button>\n          </div>\n        </form>\n      </div>\n    </div>\n  </div>\n\n  <!-- MODAL 3: PROCEDIMIENTO / CATEGORÍA (CRUD) -->\n  <div class="modal fade" id="procedureModal" tabindex="-1" aria-hidden="true">\n    <div class="modal-dialog modal-dialog-centered">\n      <div class="modal-content rounded-4 border-0 shadow">\n        <div class="modal-header">\n          <h5 class="modal-title fw-bold" id="procModalTitle">Procedimiento</h5>\n          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>\n        </div>\n        <form onsubmit="saveProcedure(event)">\n          <div class="modal-body p-4">\n            <input type="hidden" id="proc-id" />\n            <div class="mb-3">\n              <label class="form-label small fw-bold">Departamento</label>\n              <select id="proc-dept-id" class="form-select" required></select>\n            </div>\n            <div class="mb-3">\n              <label class="form-label small fw-bold">Nombre del Procedimiento</label>\n              <input type="text" id="proc-name" class="form-control" required placeholder="Ej. Set Escultural + Gelish" />\n            </div>\n            <div class="row g-2">\n              <div class="col-6">\n                <label class="form-label small fw-bold">Duración (minutos)</label>\n                <select id="proc-duration" class="form-select">\n                  <option value="30">30 min</option>\n                  <option value="60" selected>60 min (1 hr)</option>\n                  <option value="90">90 min (1.5 hrs)</option>\n                  <option value="120">120 min (2 hrs)</option>\n                  <option value="180">180 min (3 hrs)</option>\n                </select>\n              </div>\n              <div class="col-6">\n                <label class="form-label small fw-bold">Precio ($ MXN)</label>\n                <input type="number" id="proc-price" min="0" step="0.01" class="form-control" placeholder="Opcional" />\n              </div>\n            </div>\n          </div>\n          <div class="modal-footer">\n            <button type="button" class="btn btn-light rounded-3" data-bs-dismiss="modal">Cancelar</button>\n            <button type="submit" class="btn btn-ln-primary px-4">Guardar</button>\n          </div>\n        </form>\n      </div>\n    </div>\n  </div>\n\n  <!-- MODAL 4: ESPECIALISTA / PERFIL (CRUD) -->\n  <div class="modal fade" id="specialistModal" tabindex="-1" aria-hidden="true">\n    <div class="modal-dialog modal-dialog-centered">\n      <div class="modal-content rounded-4 border-0 shadow">\n        <div class="modal-header">\n          <h5 class="modal-title fw-bold" id="specModalTitle">Perfil de Especialista</h5>\n          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>\n        </div>\n        <form onsubmit="saveSpecialist(event)">\n          <div class="modal-body p-4">\n            <input type="hidden" id="spec-id" />\n            <div class="mb-3">\n              <label class="form-label small fw-bold">Nombre de la especialista</label>\n              <input type="text" id="spec-name" class="form-control" required placeholder="Ej. Lerch" />\n            </div>\n            <div class="row g-2 mb-3">\n              <div class="col-7">\n                <label class="form-label small fw-bold">Especialidad / Rol</label>\n                <input type="text" id="spec-role" class="form-control" required placeholder="Ej. Master Nail Artist" />\n              </div>\n              <div class="col-5">\n                <label class="form-label small fw-bold">Departamento</label>\n                <select id="spec-dept-id" class="form-select"></select>\n              </div>\n            </div>\n            <div class="d-flex align-items-center justify-content-between p-3 rounded-3 bg-light">\n              <div class="d-flex align-items-center gap-2">\n                <input type="color" id="spec-color" class="form-control form-control-color" value="#be5a78" />\n                <span class="small fw-bold">Color en agenda</span>\n              </div>\n              <div class="form-check form-switch">\n                <input class="form-check-input" type="checkbox" id="spec-active" checked />\n                <label class="form-check-label small fw-bold" for="spec-active">Activa</label>\n              </div>\n            </div>\n          </div>\n          <div class="modal-footer">\n            <button type="button" class="btn btn-light rounded-3" data-bs-dismiss="modal">Cancelar</button>\n            <button type="submit" class="btn btn-ln-primary px-4">Guardar Perfil</button>\n          </div>\n        </form>\n      </div>\n    </div>\n  </div>\n\n<div class="modal fade" id="person-modal" tabindex="-1">\n<div class="modal-dialog modal-dialog-centered"><form class="modal-content p-4" id="person-form">\n<h4 class="brand-serif">Datos del cliente</h4>\n<label class="my-2">Nombre<input id="person-name" class="form-control" required maxlength="120"></label>\n<label class="my-2">Teléfono<input type="tel" id="person-phone" class="form-control" required></label>\n<div class="d-flex gap-2 mt-3"><button type="button" class="btn btn-light" data-bs-dismiss="modal">Cancelar</button>\n<button class="btn btn-ln-primary">Guardar cliente</button></div>\n</form></div></div>\n  <!-- MODAL 6: CONFIRMACIÓN DE ELIMINACIÓN -->\n  <div class="modal fade" id="confirmDeleteModal" tabindex="-1" aria-hidden="true">\n    <div class="modal-dialog modal-dialog-centered modal-sm">\n      <div class="modal-content rounded-4 border-0 shadow text-center p-3">\n        <div class="modal-body">\n          <div class="rounded-circle bg-danger-subtle text-danger d-inline-flex align-items-center justify-content-center mb-3" style="width: 52px; height: 52px;">\n            <i class="fas fa-trash-can fs-4"></i>\n          </div>\n          <h6 class="fw-bold" id="confirm-delete-title">¿Eliminar registro?</h6>\n          <p class="small text-muted mb-4" id="confirm-delete-text">Esta acción no se puede deshacer.</p>\n          <div class="d-flex gap-2">\n            <button type="button" class="btn btn-light flex-fill rounded-3 fw-semibold" data-bs-dismiss="modal">Cancelar</button>\n            <button type="button" id="confirm-delete-btn" class="btn btn-danger flex-fill rounded-3 fw-semibold">Eliminar</button>\n          </div>\n        </div>\n      </div>\n    </div>\n  </div>\n\n  <!-- TOAST DE NOTIFICACIONES -->\n  <div class="toast-container position-fixed top-0 end-0 p-3" style="z-index: 1090;">\n    <div id="liveToast" class="toast align-items-center text-bg-dark border-0 rounded-4 shadow" role="alert" aria-live="assertive" aria-atomic="true">\n      <div class="d-flex">\n        <div class="toast-body fw-semibold small" id="toast-body-text">Listo</div>\n        <button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast"></button>\n      </div>\n    </div>\n  </div>\n';
 // Control de sesión común para las ocho páginas.
 const page = document.body.dataset.page;
 const routes = {
@@ -2139,6 +2167,7 @@ const routes = {
   cash: 'caja',
   clients: 'clientes',
   catalog: 'servicios',
+  settings: 'ajustes',
   team: 'equipo',
 };
 const titles = {
@@ -2148,6 +2177,7 @@ const titles = {
   cash: 'Caja',
   clients: 'Clientes',
   catalog: 'Servicios',
+  settings: 'Ajustes del salón',
   team: 'Equipo',
 };
 let closing = false,
@@ -2182,6 +2212,8 @@ async function handleLogout() {
   stopListeners();
   if ($id('main-app')) $id('main-app').classList.add('d-none');
   try {
+    if (localStorage.lerchDevice)
+      await Promise.race([unlinkDevice().catch(() => {}), new Promise((r) => setTimeout(r, 2000))]);
     await fbAuth.signOut();
     go('index.html');
   } catch (err) {
@@ -2247,13 +2279,14 @@ function refreshEntireUI() {
   }
 }
 function launchApp() {
+  studio();
   const name =
     appState.specialists.find((x) => x.id === profile.specialist_id)?.name ||
-    currentUser.displayName ||
-    { admin: 'Administración', recepcionista: 'Recepción', especialista: 'Especialista' }[profile.role];
+    (profile.role!=='recepcionista' && currentUser.displayName) ||
+    { admin: 'Administración', recepcionista: 'Gestión de citas', especialista: 'Especialista' }[profile.role];
   document.body.dataset.role = profile.role;
   $id('desktop-user-name').textContent = name;
-  $id('desktop-user-email').textContent = currentUser.email || '';
+  $id('desktop-user-email').textContent = profile.role==='recepcionista'?'':currentUser.email || '';
   $id('desktop-avatar').textContent = name.slice(0, 2).toUpperCase();
   $id('page-header-title').textContent = titles[page];
   document.querySelectorAll('[data-tab]').forEach((a) => {
@@ -2272,7 +2305,7 @@ function launchApp() {
   startFiveMinuteAlertMonitor();
 }
 function allowed(tab) {
-  if (['catalog', 'team'].includes(tab)) return admin();
+  if (['catalog', 'team', 'settings'].includes(tab)) return admin();
   if (['clients', 'cash'].includes(tab)) return desk();
   return ['home', 'appointments', 'calendar'].includes(tab);
 }
@@ -2337,6 +2370,7 @@ async function loadSession(user) {
         go('dashboard.html');
         return false;
       }
+      Object.assign(pref, (await doc('settings', 'style').get(sourceServer)).data() || {});
       if (admin() && page === 'home') {
         stage('Comprobar el catálogo');
         await installCatalog();

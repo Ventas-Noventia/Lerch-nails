@@ -1,11 +1,59 @@
-LERCH NAILS · Agenda del salón
+NOVEDADES Y ACTUALIZACIÓN DESDE LA VERSIÓN 3.0
 
-1. Abre la carpeta Lerch-Nails completa en Visual Studio Code.
-2. En public/index.html haz clic derecho y selecciona Open with Live Server.
-3. Entra con tu cuenta de Firebase. El inicio de sesión abre dashboard.html.
+Si ya tienes instalada la 3.0 con sus reglas, conserva una copia de tu carpeta y actualiza solo public completa. Recarga las pestañas. No hace falta volver a publicar las reglas ni desplegar funciones. Las instrucciones del apartado 1 sobre cambiar reglas son para quienes vienen de versiones anteriores a la 3.0.
 
-El proyecto conserva la configuración web de lech-nails. Las operaciones con una sesión real afectan a tu base de datos. El ZIP no contiene un respaldo de las citas ni de los usuarios.
+• Las aperturas anteriores se interpretan como las 08:00, incluso en horarios individuales. Los días libres, la hora de cierre y los bloqueos se conservan. Revisa Equipo si alguna especialista necesita una entrada distinta.
+• Calendario muestra los horarios libres plegados. Toca cada nombre para abrirlos. El número corresponde a intervalos disponibles. La duración completa se verifica al agendar.
+• Nueva cita → Repetición → Elegir fechas. La fecha principal es la primera visita. Agrega o quita fechas posteriores y selecciona la hora en común. Solo se ocupan al guardar. Si una ya se ocupó, se rechaza la serie completa.
+• Todas las citas → Ver citas por especialista. Puedes combinar la selección con búsqueda y estado. Cada especialista sigue viendo únicamente sus reservas.
+• Las fichas identificadas como recepción por nombre, especialidad o rol quedan fuera del personal agendable. El permiso de gestión sigue disponible para administración con la etiqueta Gestión de citas. No se eliminan cuentas ni registros antiguos.
 
-Si aparece un aviso de permisos, comprueba el perfil en Equipo y las reglas publicadas en Firestore. El archivo firestore.rules incluido no se publica automáticamente. Conserva una copia de las reglas vigentes antes de cambiarlas.
+LERCH NAILS 3.1   /   Guía de actualización
 
-Mantén todos los archivos de public juntos. Las pantallas usan lerch.js y lerch.css. El UID propietario está en lerch.js y firestore.rules. La configuración web se encuentra en public/js/config/firebase-config.js.
+El proyecto usa HTML, CSS y JavaScript. La carpeta public contiene todas las pantallas y funciona con Live Server. La carpeta functions es opcional. No necesitas instalar Python. Se conserva el proyecto lech-nails con la colección lerch_nails y el UID propietario del ZIP anterior. El paquete no contiene tus datos ni contraseñas.
+
+1   Antes de cambiar de versión
+
+• En tu versión actual abre Equipo → Exportar respaldo JSON como administrador. Guarda la descarga en un dispositivo protegido. Conserva también el código anterior y una copia de las reglas que están publicadas.
+• Descomprime en una carpeta nueva. Si hiciste cambios locales después de la última entrega, compara los archivos antes de sustituirlos.
+• Coordina el cambio con recepción. Termina las operaciones pendientes, cierra caja y cierra las pestañas antiguas. Las nuevas reglas comprueban el consecutivo de caja y el motivo de cancelación.
+• En Firebase Console selecciona lech-nails → Firestore Database → Reglas. Compara con firestore.rules. Si hay reglas de otras apps o cambios propios, conserva esas secciones al integrar las de Lerch. Publica las reglas actualizadas antes de usar la versión 3.
+• Abre la carpeta Lerch-Nails en VS Code. En public/index.html elige Open with Live Server. Si ya publicas en un sitio, actualiza juntos todos los archivos de public. Recarga las pestañas y comprueba que aparece Ajustes al entrar como administración.
+• Incluso en localhost, la configuración incluida usa tu Firebase real. No hagas pruebas de cobro en producción. Para volver atrás, recupera juntos el sitio y las reglas anteriores. No borres colecciones. Las versiones viejas no desglosan los pagos combinados.
+
+2   Uso diario
+
+• Servicios → Ajustar duraciones en lote. Solo actualiza los minutos que cambies. Se conservan los precios existentes. Los servicios con precio pendiente admiten reservas. Para liquidarlos se necesita un importe definido en Servicios y volver a guardar la cita.
+• Calendario → toca una hora libre o arrastra una cita a un día o intervalo y confirma al guardar. En móvil puedes usar Editar. La disponibilidad final depende de la duración y los bloqueos.
+• Para repetir, selecciona Elegir fechas y usa + Agregar fecha. Puedes usar también los intervalos de 15, 21 o 30 días y sumar fechas adicionales. Se admiten hasta 6 visitas en total. Se validan juntas, con un máximo de 18 tramos. Si una fecha está ocupada o cerrada, corrige la serie antes de guardar. Los cambios y cancelaciones posteriores son individuales.
+• Al agregar servicios puedes elegir otra especialista. Se generan tramos consecutivos con un número de visita compartido y folios de cita individuales. Cada tramo se cobra y reprograma por separado. El anticipo inicial y su mínimo se aplican al primer tramo de la primera visita. Cancelar libera el espacio y conserva el historial. Las devoluciones las registra administración.
+• Clientes permite buscar por nombre o teléfono. Nuevos incluye hasta una visita finalizada, frecuentes desde tres e inactivos más de 30 días desde la última visita finalizada. Un grupo de tramos cuenta una vez al finalizar el primero. Expediente, galería y tarjeta están disponibles para administración en clientes guardados. Pide autorización para imágenes y datos privados. Las fotos de la galería se guardan comprimidas en Firestore. La foto anterior se mantiene en Expediente. Los cumpleaños de la semana aparecen en Inicio.
+• Caja → Cobrar → Combinado. Indica tarjeta y transferencia. La diferencia va a efectivo. Efectivo recibido vacío significa pago exacto. El sistema registra pagos que ya recibiste. Los cortes incluyen las propinas y el resumen de ingresos las excluye. Para separar propinas en un pago mixto se imputan primero al efectivo, luego a tarjeta y transferencia.
+• Cierre → Arqueo por denominación para contar piezas. Historial de turnos permite revisar diferencias. Excel exporta tres hojas del período seleccionado. En Imprimir / PDF elige Guardar como PDF en el diálogo del sistema. Los comprobantes son internos.
+• Ajustes permite personalizar nombre, logo interno, contacto, color, pie de ticket, política, anticipo mínimo, avisos e inactividad. Los valores iniciales son 5 minutos de aviso, 30 minutos para cerrar la sesión por inactividad y sin mínimo. Vuelve a cargar las demás pantallas después de guardar. El login conserva la marca original. Usa la hora del centro de México en los dispositivos.
+
+3   Funciones de servidor opcionales
+
+La agenda, roles por UID, recuperación de contraseña, caja, respaldo manual y avisos con la página abierta funcionan sin desplegar functions. Para crear o suspender cuentas desde Equipo, enviar avisos en segundo plano o programar respaldos se requiere desplegar las funciones correspondientes. Revisa facturación del plan Blaze, permisos y costos de Scheduler, lecturas, cómputo y almacenamiento antes de activarlos.
+
+Desde Lerch-Nails, con Node.js 22 y Firebase CLI configurados, usa únicamente los comandos que correspondan.
+
+  npm ci --prefix functions
+  firebase login
+  firebase deploy --only functions:studio --project lech-nails
+
+En Equipo, Crear cuenta envía la recuperación para establecer una contraseña. Asigna perfil al UID generado. Si no activas esta parte, crea usuarios desde Authentication y vincula sus UID en Equipo. Guarda el UID antes de suspender una cuenta para poder reactivarla.
+
+Para avisos con el sitio cerrado, despliega también avisos.
+
+  firebase deploy --only functions:avisos --project lech-nails
+
+En Firebase → Configuración del proyecto → Cloud Messaging, genera o copia la clave pública web VAPID. Guárdala en Ajustes. Con HTTPS y un navegador compatible, cada integrante debe pulsar Activar avisos y conceder permiso. En iPhone abre la app instalada en la pantalla de inicio. La revisión de agenda se ejecuta cada minuto. Los avisos no incluyen nombres. Cerrar sesión intenta desvincular el dispositivo. Las entregas dependen del navegador y del sistema operativo.
+
+Para respaldos crea un bucket privado dedicado en Google Cloud. Bloquea acceso público y limita permisos de escritura a la cuenta de ejecución y lectura al personal autorizado. Establece una política de retención y eliminación. Crea functions/.env.lech-nails con esta variable, sin gs:// y sustituyendo el ejemplo.
+
+  BACKUP_BUCKET=nombre-del-bucket-privado
+
+  firebase deploy --only functions:respaldo --project lech-nails
+
+A las 03:00 de Ciudad de México se exportan documentos del salón y perfiles en bloques JSON comprimidos en lerch-private/AAAA-MM-DD/. Comprueba manifest.json y el conteo de documentos. La exportación es por colección, no una instantánea transaccional. No copia cuentas de Authentication ni incluye restauración automática. Restringe el acceso porque incluye expedientes y fotos. Revisa los registros de ejecución tras el primer ciclo.

@@ -1,0 +1,207 @@
+:root {
+  --ln-primary: #823d57;
+  --ln-muted: #705f65;
+}
+body,
+#main-app main {
+  background-color: #faf7f3;
+}
+html[style*='--logo'] .ln-logo {
+  background-image: var(--logo);
+}
+.ticket-head .ln-logo,
+#loading .ln-logo {
+  display: block;
+  width: 180px;
+  margin: 0 auto 1.5rem;
+}
+.sheet,
+.stat,
+.slot {
+  border-color: #e9dfda;
+  box-shadow: 0 5px 18px #55352d08;
+}
+.stat {
+  border-top: 3px solid #c6a369;
+}
+.stat b {
+  font-variant-numeric: tabular-nums;
+}
+.finder,
+.finder form,
+.free > div {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.finder {
+  padding: 12px 4%;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.finder form {
+  flex: 1;
+  background: #fff;
+  border: 1px solid #e6d8d7;
+  border-radius: 24px;
+  padding: 4px 5px 4px 16px;
+  max-width: 620px;
+  min-width: 0;
+}
+.finder input {
+  border: none;
+  flex: 1;
+  width: 0;
+  font-size: 16px;
+}
+.finder form button,
+.free button {
+  border: none;
+  background: #30232a;
+  color: white;
+  padding: 0.45rem 1rem;
+  border-radius: 22px;
+}
+.free {
+  margin-top: 0.85rem;
+  min-width: 0;
+}
+.free > div {
+  overflow: auto;
+  padding: 0.4rem 0;
+}
+.free button {
+  background: #f6edef;
+  color: #62243d;
+  font-size: 0.86rem;
+}
+.free button:hover {
+  background: var(--ln-primary);
+  color: white;
+}
+.slot[draggable='true'] {
+  cursor: grab;
+}
+[data-end] {
+  color: #823d57;
+  font-weight: bold;
+  display: block;
+}
+.loyal {
+  color: white;
+  padding: 24px;
+  background: linear-gradient(120deg, #2c2227, #73384d);
+  border-radius: 20px;
+  margin-bottom: 1rem;
+}
+progress {
+  accent-color: #d4b36e;
+  width: 100%;
+}
+[hidden] {
+  display: none !important;
+}
+.modal-content {
+  max-height: 92dvh;
+}
+.modal-body {
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+#preferences {
+  max-width: 880px;
+}
+#preferences .sheet {
+  margin-bottom: 18px;
+}
+#availability {
+  max-width: 100%;
+  overflow: hidden;
+}
+@media (max-width: 700px) {
+  .finder {
+    padding: 10px 16px;
+  }
+  .finder form {
+    min-width: 100%;
+  }
+  .modal input,
+  .modal select {
+    font-size: 16px;
+  }
+  .mobile-bottom-nav {
+    padding-bottom: env(safe-area-inset-bottom);
+    overflow-x: auto;
+  }
+  .mobile-nav-item {
+    min-width: 78px;
+  }
+}
+@media print {
+  .ticket-head {
+    text-align: center;
+    print-color-adjust: exact;
+  }
+  #receipt button {
+    display: none;
+  }
+}
+#summary > .intro {
+  background: linear-gradient(115deg, #241c21, #462f39);
+  color: #fff9f0;
+  border-radius: 22px;
+  padding: clamp(18px, 3vw, 32px);
+  margin: 16px 0;
+  gap: 1rem;
+}
+#summary > .intro small {
+  color: #ecd5b3;
+  letter-spacing: 0.09em;
+}
+#summary > .intro h2 {
+  color: inherit;
+  font:
+    500 clamp(24px, 3vw, 38px) Georgia,
+    serif;
+  margin: 0.4rem 0;
+}
+#summary > .intro button {
+  background: #f8e6dc;
+  color: #442534;
+  border: none;
+}
+#summary .stat {
+  background: white;
+}
+#assignments .field {
+  display: block;
+}
+#summary,
+.sheet,
+.stat,
+.pair > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.free button {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+.free > div { scrollbar-width: thin; }
+#availability.sheet {padding:10px 14px;display:flex;gap:6px;align-items:baseline;flex-wrap:wrap;font-size:.86rem}
+#availability:empty {display:none}
+#availability .free {margin:0;min-width:0;max-width:100%}
+#availability .free[open] {flex-basis:100%}
+.free summary {cursor:pointer;padding:5px 9px;background:#f9f3f1;border-radius:10px}
+.free summary small {color:#763950;margin-left:4px}
+.free button {padding:4px 10px;font-size:.82rem}
+.free>div {gap:5px}
+.extra-day,.staff-view {display:flex;align-items:center;gap:8px;margin:8px 0}
+.extra-day input {min-width:0}
+.staff-view {flex-wrap:wrap;margin:0 0 14px;background:#faf6f3;border-radius:12px;padding:10px 14px;font-size:.9rem}
+.staff-view select {max-width:300px}
+.staff-view label {font-weight:600}
+#list-count {margin-left:auto}
+#series-editor {margin-bottom:12px}
+#series-info {display:block;margin-top:6px}
