@@ -42,9 +42,8 @@
         <div class="sheet">
           <h4>Disponibilidad</h4>
           <div class="tools">
-            <select class="form-select" id="plan-staff"></select
-            ><button class="btn btn-ln-soft" onclick="customSchedule()">Horario individual</button
-            ><button class="btn btn-ln-soft" onclick="blockTime()">Bloqueo o descanso</button>
+            <span class="small">Horario abierto todos los días. Define el inicio y fin al agendar.</span>
+            <button class="btn btn-ln-soft" onclick="blockTime()">Bloqueo o descanso</button>
           </div>
           <div id="blocklist"></div>
         </div>
@@ -93,7 +92,7 @@
         </section>
         <div class="row g-3">
           <!-- Perfiles / Especialistas -->
-          <div class="col-12 col-lg-6">
+          <div class="col-12">
             <div class="ln-card p-3 p-md-4 h-100">
               <div class="d-flex align-items-center justify-content-between mb-3">
                 <div>
@@ -111,40 +110,14 @@
             </div>
           </div>
 
-          <!-- Horarios de Atención -->
-          <div class="col-12 col-lg-6">
-            <div class="ln-card p-3 p-md-4 h-100">
-              <div class="d-flex align-items-center justify-content-between mb-3">
-                <div>
-                  <h6 class="fw-bold mb-0">
-                    <i class="fas fa-clock me-2" style="color: var(--ln-primary)"></i>Horarios de Atención
-                  </h6>
-                  <small class="text-muted">Edita apertura y cierre por día de la semana</small>
-                </div>
-                <select
-                  id="schedule-interval-select"
-                  onchange="updateSlotInterval()"
-                  class="form-select form-select-sm w-auto fw-semibold"
-                >
-                  <option value="30">Bloques de 30m</option>
-                  <option value="60">Bloques de 60m</option>
-                </select>
-              </div>
-              <div id="schedules-container" class="d-flex flex-column gap-2"></div>
-            </div>
-          </div>
         </div></div
     ></template>
     <script src="vendor/bootstrap.bundle.min.js"></script>
 
     <script src="js/config/firebase-config.js"></script>
     <script src="vendor/firebase-messaging-compat.js"></script>
-    <script src="modules/agenda.js"></script>
-    <script src="modules/reservas.js"></script>
-    <script src="modules/cobros.js"></script>
-    <script src="modules/studio.js"></script>
     <script
-      src="lerch.js"
+      src="lerch.js?v=330"
       onerror="document.getElementById('status').textContent='Falta lerch.js junto a esta página.'"
     ></script>
   </body>

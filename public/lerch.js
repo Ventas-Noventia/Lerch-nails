@@ -1,3 +1,991 @@
+// ===== studio =====
+const pref = {
+  name: 'Lerch Nails',
+  phone: '',
+  address: '',
+  footer: 'Gracias por tu visita',
+  policy: '',
+  lead: 5,
+  minimum: 0,
+  idle: 30,
+  color: '#823d57',
+  vapid: '',
+  logo: '',
+};
+function studio() {
+  bookingControls();
+  setupDrag();
+  setInterval(timerTick, 10000);
+  if (page === 'catalog')
+    $id('view-catalog').insertAdjacentHTML(
+      'afterbegin',
+      button('Ajustar duraciones en lote', 'batchTimes()'),
+    );
+  document.querySelectorAll('[data-tab=team]').forEach((el) => {
+    const a = el.cloneNode(false);
+    a.href = 'ajustes.html';
+    a.dataset.tab = 'settings';
+    a.innerHTML = '<i class="fas fa-gear"></i><span>Ajustes</span>';
+    el.after(a);
+  });
+  document.documentElement.style.setProperty('--ln-primary', pref.color);
+  if (/^data:image\/(jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(pref.logo))
+    document.documentElement.style.setProperty('--logo', 'url(' + pref.logo + ')');
+  document.title = pref.name + ' · ' + titles[page];
+  document
+    .querySelector('header')
+    .insertAdjacentHTML(
+      'afterend',
+      `<div class="finder"><form onsubmit="event.preventDefault();appointmentSearch()"><input type="search" id="global-q" placeholder="Buscar cita, cliente, folio o servicio" aria-label="Buscar en citas"><button>Buscar</button></form>${pref.vapid ? button(localStorage.lerchDevice ? 'Silenciar avisos' : 'Activar avisos', 'togglePush()') : ''}</div>`,
+    );
+  if (page === 'appointments')
+    setVal('search-apt-input', new URLSearchParams(location.search).get('q') || '');
+  if (['home', 'cash'].includes(page) && desk())
+    $id(page === 'home' ? 'period-date' : 'cash-day').parentElement.insertAdjacentHTML(
+      'beforeend',
+      button('Excel', 'excelReport().catch(syncError)'),
+    );
+  if (page === 'settings') settingsPage();
+  if (page === 'team')
+    $id('accounts').insertAdjacentHTML(
+      'beforebegin',
+      '<div class="tools">' +
+        button('Crear cuenta', 'accountBox("create")') +
+        button('Activar o suspender', 'accountBox("toggle")') +
+        button('Restablecer contraseña', 'accountBox("reset")') +
+        '</div><p class="small">Crear y suspender requieren las funciones de Firebase. Asigna el perfil con el UID después del alta.</p>',
+    );
+  if (page === 'home' && admin()) birthdayAlert().catch(syncError);
+  if (pref.policy)
+    $id('appointment-form')
+      .querySelector('.modal-body')
+      ?.insertAdjacentHTML('beforeend', '<p class="small">' + esc(pref.policy) + '</p>');
+  let last = Date.now();
+  const timeout = () => {
+    if (!closing && Date.now() - last > pref.idle * 60000) handleLogout();
+  };
+  for (const event of ['keydown', 'pointerdown', 'pointermove', 'scroll', 'touchstart'])
+    document.addEventListener(
+      event,
+      () => {
+        timeout();
+        last = Date.now();
+      },
+      { passive: true, capture: true },
+    );
+  document.addEventListener('visibilitychange', timeout);
+  setInterval(timeout, 15000);
+}
+function settingsPage() {
+  const common = (label, key, type = 'text', attr = '') => field(label, 's-' + key, type, pref[key], attr);
+  $id('preferences').innerHTML =
+    '<form id="studio-form">' +
+    panel(
+      'Identidad y comprobantes',
+      '<div class="pair">' +
+        common('Nombre', 'name', 'text', 'required') +
+        common('Teléfono', 'phone', 'tel') +
+        common('Dirección', 'address') +
+        common('Pie de ticket', 'footer') +
+        common('Color principal', 'color', 'color') +
+        field('Cambiar logo', 's-logo', 'file', '', 'accept="image/*"') +
+        '</div><label><input type="checkbox" id="s-default"> Usar logo original</label>',
+    ) +
+    panel(
+      'Agenda y sesión',
+      '<div class="pair">' +
+        common('Política de cancelación', 'policy') +
+        common('Anticipo mínimo inicial (MXN)', 'minimum', 'number', 'required min="0" step=".01"') +
+        common('Avisar con anticipación (min)', 'lead', 'number', 'min="1" max="180" required') +
+        common('Cerrar sesión por inactividad (min)', 'idle', 'number', 'min="5" max="720" required') +
+        '</div>' +
+        common('Clave pública VAPID para avisos web (opcional)', 'vapid') +
+        '<a href="equipo.html#blocklist">Gestionar bloqueos en Equipo</a>',
+    ) +
+    '<button class="btn btn-ln-primary">Guardar ajustes</button></form>';
+  $id('studio-form').onsubmit = async (e) => {
+    e.preventDefault();
+    try {
+      const data = { ...pref };
+      for (const k of Object.keys(pref))
+        if (k !== 'logo' && $id('s-' + k))
+          data[k] = typeof pref[k] === 'number' ? Number(val('s-' + k)) : val('s-' + k).trim();
+      if ($id('s-default').checked) data.logo = '';
+      else if ($id('s-logo').files.length) data.logo = await compress($id('s-logo').files[0], true);
+      const b = fbDb.batch();
+      b.set(doc('settings', 'style'), data);
+      audit(b, 'Ajustes del salón', 'style');
+      await b.commit();
+      location.reload();
+    } catch (err) {
+      syncError(err);
+    }
+  };
+}
+async function compress(file, logo = false) {
+  const img = await createImageBitmap(file),
+    canvas = document.createElement('canvas'),
+    k = Math.min(1, (logo ? 550 : 1000) / Math.max(img.width, img.height));
+  canvas.width = img.width * k;
+  canvas.height = img.height * k;
+  canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+  img.close();
+  const data = canvas.toDataURL(logo ? 'image/png' : 'image/jpeg', 0.78);
+  check(data.length < 780000, 'Selecciona una imagen más pequeña.');
+  return data;
+}
+function completed(c) {
+  return [
+    ...new Map(c.visits.filter((a) => a.status === 'finalizada').map((a) => [a.visit || a.id, a])).values(),
+  ];
+}
+function inSegment(c) {
+  const done = completed(c),
+    last = done
+      .map((a) => a.date)
+      .sort()
+      .at(-1);
+  return (
+    {
+      Nuevos: done.length <= 1,
+      Frecuentes: done.length >= 3,
+      Inactivos: !!last && last < addDays(today(), -30),
+      'Con ausencias': c.visits.some((a) => a.status === 'ausente'),
+    }[val('group-filter')] ?? true
+  );
+}
+async function loyalty(c) {
+  const d = (await doc('files', c.id).get(sourceServer)).data() || {},
+    n = completed(c).length,
+    g = d.goal || 10;
+  popup(
+    'Tarjeta de visitas',
+    '<div id="loyal" class="loyal"><h3>' +
+      esc(c.name) +
+      '</h3><p>' +
+      n +
+      ' visitas · ' +
+      Math.max(0, Math.floor(n / g) - (d.used || 0)) +
+      ' recompensas disponibles</p><progress max="' +
+      g +
+      '" value="' +
+      (n % g) +
+      '"></progress><p>Faltan ' +
+      (g - (n % g)) +
+      ' visitas para la próxima recompensa.</p></div>' +
+      button('Imprimir / PDF', "printDoc($id('loyal').innerHTML)"),
+  );
+}
+function pictures(c) {
+  return col('files').where('clientId', '==', c.id).get(sourceServer);
+}
+async function gallery(c) {
+  const rows = (await pictures(c)).docs.sort((a, b) => b.data().day.localeCompare(a.data().day));
+  popup(
+    'Trabajos de ' + c.name,
+    field('Fecha', 'picture-day', 'date', today()) +
+      field('Fotografía', 'picture', 'file', '', 'accept="image/*" required') +
+      '<label><input type="checkbox" id="permission" required> El cliente autorizó guardar esta imagen</label><div class="pair">' +
+      rows
+        .map(
+          (r, i) =>
+            '<figure><img class="img-fluid rounded" src="' +
+            esc(r.data().image) +
+            '" alt="Trabajo"><figcaption>' +
+            esc(r.data().day) +
+            ' <button type="button" class="btn btn-sm" data-photo="' +
+            i +
+            '">Eliminar</button></figcaption></figure>',
+        )
+        .join('') +
+      '</div>',
+    async () => {
+      check($id('permission').checked, 'Se requiere autorización.');
+      await doc('files', 'photo_' + uid()).set({
+        day: val('picture-day'),
+        image: await compress($id('picture').files[0]),
+        clientId: c.id,
+        consent: true,
+        at: stamp(),
+      });
+    },
+    'Guardar fotografía',
+  );
+  document.querySelectorAll('[data-photo]').forEach(
+    (btn) =>
+      (btn.onclick = async () => {
+        if (confirm('¿Eliminar esta foto?')) {
+          await rows[btn.dataset.photo].ref.delete();
+          btn.closest('figure').remove();
+        }
+      }),
+  );
+}
+async function birthdayAlert() {
+  const files = await col('files').where('birth', '>', '').get(sourceServer),
+    names = [];
+  for (let i = 0; i < 7; i++) {
+    const day = addDays(today(), i);
+    for (const x of files.docs)
+      if (x.data().consent && x.data().birth.slice(5) === day.slice(5)) {
+        const c = byId('clients', x.id);
+        if (c) names.push(day.slice(5) + ' · ' + c.name);
+      }
+  }
+  if (names.length)
+    $id('summary').insertAdjacentHTML(
+      'beforebegin',
+      panel('Cumpleaños en los próximos 7 días', names.map(esc).join('<br>')),
+    );
+}
+async function cloud(data) {
+  const token = await currentUser.getIdToken();
+  const res = await fetch('https://us-central1-' + firebaseConfig.projectId + '.cloudfunctions.net/studio', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ data }),
+  }).catch(() => {
+    throw Error('Comprueba la conexión y el despliegue de Functions.');
+  });
+  const result = await res.json();
+  if (!res.ok) throw Error(result.error?.message || 'Revisa Functions.');
+  return result.result;
+}
+function accountBox(action) {
+  const toggle = action === 'toggle';
+  popup(
+    toggle ? 'Estado de cuenta' : action === 'reset' ? 'Enviar recuperación' : 'Crear cuenta',
+    toggle
+      ? field('UID', 'person') + dropdown('Acción', 'state', opts(['Suspender', 'Activar']))
+      : field('Correo', 'person', 'email'),
+    async () => {
+      const value = val('person').trim();
+      if (action === 'reset') return fbAuth.sendPasswordResetEmail(value);
+      const r = await cloud({ action, value, disabled: toggle && val('state') === 'Suspender' });
+      if (!toggle) {
+        setVal('member-id', r.uid);
+        try {
+          await fbAuth.sendPasswordResetEmail(value);
+        } catch {
+          alert('Cuenta creada. Envía la recuperación manualmente.');
+        }
+        alert('Asigna el perfil al UID ' + r.uid);
+      }
+    },
+  );
+}
+async function unlinkDevice() {
+  await cloud({ action: 'unlink', value: localStorage.lerchDevice });
+  delete localStorage.lerchDevice;
+  await firebase.messaging().deleteToken();
+}
+async function togglePush() {
+  try {
+    if (localStorage.lerchDevice) await unlinkDevice();
+    else {
+      check(await firebase.messaging.isSupported(), 'Este navegador no admite avisos web.');
+      check(
+        (await Notification.requestPermission()) === 'granted',
+        'Permite las notificaciones en tu navegador.',
+      );
+      const registration = await navigator.serviceWorker.ready;
+      const value = await firebase
+        .messaging()
+        .getToken({ vapidKey: pref.vapid, serviceWorkerRegistration: registration });
+      await cloud({ action: 'link', value });
+      localStorage.lerchDevice = value;
+    }
+    location.reload();
+  } catch (e) {
+    syncError(e);
+  }
+}
+function batchTimes() {
+  const list = appState.procedures.filter((x) => !legacyService(x));
+  popup(
+    'Duración de los servicios',
+    '<p>Minutos por servicio. Las citas ya registradas conservan su duración guardada.</p><div class="pair">' +
+      list
+        .map((x, i) => field(x.name, 'minutes-' + i, 'number', x.duration, 'min="1" max="720" required'))
+        .join('') +
+      '</div>',
+    async () => {
+      const b = fbDb.batch();
+      let changed = 0;
+      list.forEach((x, i) => {
+        const duration = +val('minutes-' + i);
+        if (duration !== Number(x.duration)) {
+          changed++;
+          b.update(doc('procedures', x.id), { duration });
+        }
+      });
+      if (changed) {
+        audit(b, 'Duración de ' + changed + ' servicios', 'procedures');
+        await b.commit();
+      }
+    },
+  );
+}
+async function changeProfile(id, data) {
+  const b = fbDb.batch(),
+    r = accessRef().doc(id);
+  if (data) b.set(r, data);
+  else b.delete(r);
+  audit(b, data ? 'Asignación de perfil · ' + profileLabel(data.role) + ' ' + data.specialist_id : 'Acceso revocado', id);
+  await b.commit();
+}
+
+;
+// ===== agenda =====
+function receptionOnly(s) {
+  return [s.role,s.name,s.rol,s.specialty,s.id].some(value =>
+    /\b(recepcion(?:istas?)?|reception(?:ists?)?|front desk)\b/.test(clean(value).replaceAll('_',' ')));
+}
+function profileLabel(role) {
+  return role === 'recepcionista' ? 'Gestión de citas' : role;
+}
+
+function filterByStaff() {
+  const select = $id('list-staff');
+  const previous = select.value;
+  select.replaceChildren(new Option('Todas las especialistas','all'));
+  for (const s of appState.specialists) {
+    if (legacyStaff(s) || s.active === false) continue;
+    select.add(new Option(s.name,s.id));
+  }
+  if (Array.from(select.options).some(o=>o.value===previous)) select.value=previous;
+  return select.value;
+}
+
+function extraDates() {
+  return Array.from(document.querySelectorAll('#more-dates input'));
+}
+function addVisitDate() {
+  if (extraDates().length>=5) return;
+  const div=document.createElement('div');
+  div.className='extra-day';
+  div.innerHTML='<input class="form-control" type="date" aria-label="Fecha adicional" required><button type="button" class="btn btn-ln-soft">Quitar</button>';
+  const input=div.querySelector('input');
+  input.onchange=previewSeries;
+  div.querySelector('button').onclick=()=>{
+    div.remove();
+    if (!extraDates().length && val('repeat')==='manual') setVal('repeat','0');
+    previewSeries();
+  };
+  $id('more-dates').append(div);
+  previewSeries();
+  input.focus();
+}
+function suggestedVisits(date) {
+  if (!date || editing || !(Number(val('repeat'))>0)) return [date];
+  const n=Math.min(6,Math.max(2,Number(val('copies'))||2));
+  return Array.from({length:n},(_,i)=>addDays(date,i*Number(val('repeat'))));
+}
+function visitDates(date) {
+  if (!date || editing || val('repeat')==='0') return [date];
+  return suggestedVisits(date).concat(extraDates().map(x=>x.value).filter(Boolean)).sort();
+}
+function previewSeries() {
+  const mode=val('repeat'), active=!editing && mode!=='0', manual=mode==='manual';
+  const base=val('apt-date');
+  const count=$id('copies');
+  count.disabled=!active||manual;
+  count.closest('label').hidden=count.disabled;
+  $id('series-editor').hidden=!active;
+  if (!active) $id('more-dates').replaceChildren();
+  const inputs=extraDates(), dates=visitDates(base);
+  const automatic=suggestedVisits(base);
+  const max=6-automatic.length;
+  $id('add-day').disabled=inputs.length>=max;
+  count.max=String(Math.max(2,6-inputs.length));
+  const used=new Set(automatic);
+  let issue='';
+  for (const input of inputs) {
+    input.min=base?addDays(base,1):'';
+    const day=input.value;
+    const message=!day?'Selecciona la fecha adicional.': day<=base?'Elige una fecha posterior a la primera cita.':
+      used.has(day)?'Esa fecha ya está incluida.':'';
+    input.setCustomValidity(message);
+    if (message && !issue) issue=message;
+    used.add(day);
+  }
+  if (dates.length>6) issue='El máximo es de seis visitas.';
+  const info=$id('series-info');
+  info.textContent=!active?'':issue || dates.length+' visitas a la misma hora · '+
+    dates.map(d=>parseISO(d).toLocaleDateString('es-MX',{day:'numeric',month:'short'})).join(' · ')+
+    '. El anticipo se aplica al primer tramo.';
+  info.classList.toggle('text-danger',!!issue);
+  refreshAvailableTimes(val('apt-time'));
+}
+
+;
+// ===== reservas =====
+// Reservas repartidas en tramos consecutivos. Las fechas de una serie se confirman juntas.
+function isoDay(d) {
+  return [
+    d.getFullYear(),
+    String(d.getMonth() + 1).padStart(2, '0'),
+    String(d.getDate()).padStart(2, '0'),
+  ].join('-');
+}
+function addDays(day, n) {
+  let d = parseISO(day);
+  d.setDate(d.getDate() + n);
+  return isoDay(d);
+}
+const folio = (a) => (a.folio ? 'C-' + String(a.folio).padStart(5, '0') : a.id);
+function bookingControls() {
+  const form = $id('appointment-form');
+  if (!form) return;
+  $id('apt-specialist').after(Object.assign(document.createElement('div'), { id: 'assignments' }));
+  $id('apt-date')
+    .closest('.row')
+    .insertAdjacentHTML(
+      'afterend',
+      '<div id="pattern" class="pair">' +
+        dropdown(
+          'Repetición',
+          'repeat',
+          '<option value="0">Una sola cita</option><option value="manual">Elegir fechas</option>' +
+            [15, 21, 30].map((d) => '<option value="' + d + '">Cada ' + d + ' días</option>').join(''),
+        ) +
+        field('Visitas en total', 'copies', 'number', 2, 'min="2" max="6" disabled') +
+        '</div><div id="series-editor" hidden><div id="more-dates"></div><button type="button" class="btn btn-sm btn-ln-soft" id="add-day">+ Agregar fecha</button><small id="series-info" aria-live="polite"></small></div>',
+    );
+  $id('apt-status').after(
+    Object.assign(document.createElement('div'), {
+      id: 'why',
+      innerHTML: field('Motivo de la cancelación', 'reason-cancel', 'text', '', 'maxlength="300"'),
+    }),
+  );
+  $id('assignments').onchange = () => refreshAvailableTimes(val('apt-time'));
+  $id('apt-status').onchange = ()=>{reasonVisible();refreshAvailableTimes()};
+  $id('add-day').onclick = addVisitDate;
+  $id('repeat').onchange = () => {
+    if(val('repeat')==='manual' && !extraDates().length) addVisitDate();
+    else previewSeries();
+  };
+  $id('copies').oninput = previewSeries;
+  $id('apt-date').addEventListener('change', previewSeries);
+}
+function reasonVisible() {
+  const cancel = val('apt-status') === 'cancelada';
+  $id('why').hidden = !cancel;
+  $id('reason-cancel').required = cancel;
+}
+function assignments() {
+  const box = $id('assignments');
+  const previous = Object.fromEntries(Array.from(box.querySelectorAll('select'), (s) => [s.id, s.value]));
+  box.innerHTML = '';
+  if (editing) return;
+  const rest = selectedItems().slice(1);
+  for (const x of rest) {
+    const id = 'who-' + x.id;
+    box.insertAdjacentHTML(
+      'beforeend',
+      dropdown(
+        x.name + ' · ' + x.duration + ' min',
+        id,
+        '<option value="">Misma especialista principal</option>' + staffOptions(),
+      ),
+    );
+    if (previous[id]) setVal(id, previous[id]);
+  }
+  if (rest.length)
+    box.insertAdjacentHTML(
+      'beforeend',
+      '<small>Si cambias de especialista, se agendarán tramos consecutivos con cobro individual.</small>',
+    );
+}
+function draftSeries(a) {
+  const group = uid(),
+    days = visitDates(a.date),
+    rows = [];
+  check(days.length<=6 && new Set(days).size===days.length && days[0]===a.date,'Revisa las fechas adicionales.');
+  check(editing || val('repeat')==='0' || days.length>1,'Agrega otra fecha.');
+  for (const date of days) {
+    const visit = editing?.visit || uid();
+    for (const segment of segments({ ...a, date })) {
+      rows.push({
+        ...segment,
+        visit,
+        series: editing?.series || (days.length > 1 ? group : ''),
+        paid: rows.length ? 0 : a.paid,
+        deposit: rows.length ? 0 : a.deposit,
+      });
+    }
+  }
+  check(rows.length <= 18, 'Reduce la serie a un máximo de 18 tramos por operación.');
+  check(
+    !rows.length || cost(rows[0]) == null || due(rows[0]) >= 0,
+    'El anticipo supera el importe del primer tramo.',
+  );
+  return rows;
+}
+async function commitVisits(id, rows, old, source, client, initial, method) {
+  const refs = rows.map((_, i) => doc('appointments', i ? uid() : id));
+  const dates = [...new Set(rows.map((a) => a.date).concat(old ? [old.date] : []))];
+  const locks = dates.map((k) => doc('versions', k));
+  const versions = await Promise.all(locks.map(async (r) => (await r.get(sourceServer)).data()?.n || 0));
+  await Promise.all(
+    dates.map(async (date) => {
+      const planned = rows.filter((a) => a.date === date && occupies(a));
+      if (!planned.length) return;
+      const other = await col('appointments').where('date', '==', date).get(sourceServer);
+      for (const a of planned) {
+        check(!blocked(a), 'Horario bloqueado el ' + date + ' a las ' + a.time);
+        check(
+          !other.docs.some((x) => x.id !== id && clashes(a, x.data())),
+          'Horario ocupado el ' + date + ' a las ' + a.time,
+        );
+      }
+    }),
+  );
+  const seq = doc('versions', 'reservas');
+  await fbDb.runTransaction(async (tx) => {
+    const current = await tx.get(refs[0]);
+    sameRevision(current, old);
+    const readings = await Promise.all(locks.map((r) => tx.get(r)));
+    check(
+      readings.every((d, i) => (d.data()?.n || 0) === versions[i]),
+      'La agenda cambió. Revisa el horario.',
+    );
+    if (source)
+      check((await tx.get(doc('requests', source))).data()?.state === 'pendiente', 'Solicitud ya atendida.');
+    let number = old?.folio || ((await tx.get(seq)).data()?.n || 0) + 1;
+    if (initial) await movement(tx, { type: 'Anticipo', amount: initial, method, appointment: id });
+    if (!old?.folio) tx.set(seq, { n: number + rows.length - 1 });
+    locks.forEach((r, i) => tx.set(r, { n: versions[i] + 1 }));
+    const first = rows[0];
+    if (!client)
+      tx.set(doc('clients', first.client_id), {
+        name: first.client_name,
+        phone: first.client_phone,
+        created: today(),
+      });
+    if (source) tx.update(doc('requests', source), { state: 'agendada' });
+    rows.forEach((a, i) => {
+      const after = {
+        ...a,
+        folio: number + i,
+        visitNumber: old?.visitNumber || number + rows.findIndex((x) => x.visit === a.visit),
+      };
+      tx.set(refs[i], after);
+      const detail = old
+        ? ['date', 'time', 'end_time', 'specialist_id', 'status', 'procedure_id', 'client_id', 'notes', 'items']
+            .filter((k) => JSON.stringify(old[k]) !== JSON.stringify(a[k]))
+            .map(
+              (k) =>
+                ({
+                  date: 'fecha',
+                  time: 'inicio',end_time:'fin',
+                  specialist_id: 'especialista',
+                  status: 'estado',
+                  procedure_id: 'servicio',
+                  client_id: 'cliente',
+                  notes: 'notas',
+                  items: 'servicios',
+                })[k],
+            )
+            .join(', ')
+        : '';
+      audit(
+        tx,
+        (old
+          ? 'Edición de ' + (detail || 'reserva') + ' · ' + old.date + ' ' + old.time + ' → '
+          : 'Alta · ') +
+          a.date +
+          ' ' +
+          a.time +
+          ' · ' +
+          statuses[a.status][0] +
+          ' · ' +
+          folio(after),
+        refs[i].id,
+      );
+    });
+  });
+}
+async function cancelVisit(id) {
+  const a = byId('appointments', id);
+  popup(
+    'Cancelar ' + folio(a),
+    field('Motivo obligatorio', 'reason') +
+      (paid(a) ? '<small>El anticipo queda registrado hasta su devolución.</small>' : ''),
+    async () => {
+      const reason = val('reason').trim();
+      check(reason, 'Indica el motivo.');
+      await fbDb.runTransaction(async (tx) => {
+        const r = doc('appointments', id);
+        sameRevision(await tx.get(r), a);
+        tx.update(r, { status: 'cancelada', reason, rev: (a.rev || 0) + 1, modifiedBy: currentUser.uid });
+        tx.set(doc('versions', a.date), { n: firebase.firestore.FieldValue.increment(1) }, { merge: true });
+        audit(tx, 'Cancelación · ' + folio(a), id);
+      });
+    },
+    'Cancelar la cita',
+  );
+}
+function availability() {
+  if (!desk() || page !== 'calendar') return;
+  const target = $id('availability'),
+    day = selectedDateStr;
+  const opened=new Set(Array.from(target.querySelectorAll('details[open]'),el=>el.dataset.id));
+  const html = team()
+    .filter((s) => val('filter-cal-specialist') === 'all' || val('filter-cal-specialist') === s.id)
+    .map((s) => {
+      const times=freePeriods(s.id,day).map(([start,end])=>
+        `<button data-person="${esc(s.id)}" data-hour="${minsToTime(start)}" type="button" onclick="newAt(this)">${minsToTime(start)} – ${minsToTime(end)}</button>`);
+      return `<details class="free" data-id="${esc(s.id)}" ${opened.has(s.id)?'open':''}>
+        <summary>${esc(s.name)} <small>${times.length ? times.length===1?'1 espacio':times.length+' espacios' : 'Sin espacios'}</small></summary>
+        <div>${times.join('')||'Sin disponibilidad para este día'}</div></details>`;
+    }).join('');
+  target.innerHTML=html?'<b>Horarios libres</b>'+html:'';
+}
+function newAt(el) {
+  openAppointmentModal();
+  setVal('apt-specialist', el.dataset.person);
+  refreshAvailableTimes(el.dataset.hour);
+}
+function setupDrag() {
+  document.addEventListener('dragstart', (e) => {
+    const card = e.target.closest('article[draggable=true]');
+    if (card) e.dataTransfer.setData('text/plain', card.dataset.booking);
+  });
+  const dropTarget = (e) =>
+    e.target.closest('[data-hour],#week-strip-grid [onclick],#month-calendar-grid [onclick]');
+  document.addEventListener('dragover', (e) => {
+    if (dropTarget(e)) e.preventDefault();
+  });
+  document.addEventListener('drop', (e) => {
+    const el = dropTarget(e);
+    if (!el || !desk()) return;
+    e.preventDefault();
+    const a = byId('appointments', e.dataTransfer.getData('text/plain'));
+    if (!a || a.status === 'finalizada' || !occupies(a)) return;
+    openAppointmentModal(a.id);
+    const date = el.getAttribute('onclick')?.match(/\d{4}-\d{2}-\d{2}/)?.[0] || selectedDateStr;
+    setVal('apt-date', date);
+    setVal('apt-specialist', el.dataset.person || a.specialist_id);
+    const start=el.dataset.hour||a.time;
+    const end=timeToMins(start)+duration(a);
+    setVal('apt-end',end<1440?minsToTime(end):'');
+    refreshAvailableTimes(start);
+    showToast('Confirma el cambio al guardar.');
+  });
+}
+function timerTick() {
+  for (const el of document.querySelectorAll('[data-end]')) {
+    const remaining = Math.ceil((Number(el.dataset.end) - Date.now()) / 60000);
+    el.textContent = remaining > 0 ? 'Quedan ' + remaining + ' min' : 'Tiempo previsto cumplido';
+  }
+}
+function appointmentSearch() {
+  const term = val('global-q').trim();
+  if (page === 'appointments') {
+    setGlobalStatusFilter('all');
+    setVal('search-apt-input', term);
+    renderAllAppointmentsList();
+  } else location.assign('citas.html?q=' + encodeURIComponent(term));
+}
+
+;
+// ===== cobros =====
+// Las cantidades se guardan en centavos. La propina se asigna primero al efectivo.
+function portions(m) {
+  return m.method === 'Combinado'
+    ? m.parts
+    : methods.map((k) => (m.method === k ? m.amount + (m.tip || 0) : 0));
+}
+function perMethod(m, k, includeTip) {
+  if (!['Anticipo', 'Cobro', 'Devolución'].includes(m.type)) return 0;
+  const parts = portions(m).slice();
+  if (!includeTip) {
+    let tip = m.tip || 0;
+    for (let i = 0; i < parts.length && tip > 0; i++) {
+      let sub = Math.min(parts[i], tip);
+      parts[i] -= sub;
+      tip -= sub;
+    }
+  }
+  return parts[methods.indexOf(k)];
+}
+function paymentDetail(m) {
+  return (
+    methods
+      .map((k, i) => (portions(m)[i] ? k + ' ' + money(portions(m)[i]) : ''))
+      .filter(Boolean)
+      .join(' · ') || m.method
+  );
+}
+function paymentBox() {
+  return (
+    dropdown('Método', 'method', opts([...methods, 'Combinado'])) +
+    '<div class="pair" id="split-pay" hidden>' +
+    amount('Tarjeta', 'by-card', 0) +
+    amount('Transferencia', 'by-bank', 0) +
+    '</div><div id="cash-part">' +
+    field('Efectivo recibido · vacío para pago exacto', 'tender', 'number', '', 'min="0" step="0.01"') +
+    '</div>'
+  );
+}
+function amounts() {
+  const total = cents(val('pay')) + cents(val('tip')),
+    way = val('method'),
+    mixed = way === 'Combinado';
+  const card = mixed ? cents(val('by-card')) : way === 'Tarjeta' ? total : 0;
+  const bank = mixed ? cents(val('by-bank')) : way === 'Transferencia' ? total : 0;
+  const cash = total - card - bank;
+  const received = cash && val('tender') ? cents(val('tender')) : cash;
+  return { parts: [cash, card, bank], change: received - cash, received };
+}
+function showBill(a) {
+  const { parts, change } = amounts(),
+    mixed = val('method') === 'Combinado';
+  $id('split-pay').hidden = !mixed;
+  $id('cash-part').hidden = parts[0] <= 0;
+  $id('bill').textContent =
+    'Efectivo a cobrar ' +
+    money(parts[0]) +
+    ' · ' +
+    (change < 0 ? 'Falta ' + money(-change) : 'Cambio ' + money(change)) +
+    ' · Saldo posterior ' +
+    money(due(a) - cents(val('pay')) - cents(val('discount')));
+}
+const denoms = [1000, 500, 200, 100, 50, 20, 10, 5, 2, 1, 0.5, 0.2, 0.1, 0.05];
+function countNotes() {
+  return (
+    '<details><summary>Arqueo por denominación</summary><div class="pair">' +
+    denoms
+      .map((d, i) =>
+        field(money(cents(d)), 'bill-' + i, 'number', '', 'min="0" step="1" oninput="countTotal()"'),
+      )
+      .join('') +
+    '</div></details><p id="diff"></p>'
+  );
+}
+function denominations() {
+  return denoms.map((d, i) => [d, +val('bill-' + i)]);
+}
+function countTotal() {
+  setVal('cash-value', sum(denominations(), (x) => cents(x[0]) * x[1]) / 100);
+  showDifference();
+}
+function showDifference() {
+  const diff = cents(val('cash-value')) - drawer().cash;
+  $id('diff').textContent =
+    diff === 0 ? 'Cuadra el efectivo' : diff > 0 ? 'Sobrante ' + money(diff) : 'Faltante ' + money(-diff);
+}
+function shifts() {
+  const openings = appState.ledger
+    .filter((m) => m.type === 'Apertura')
+    .sort((a, b) => b.seq - a.seq || b.date.localeCompare(a.date));
+  return panel(
+    'Historial de turnos',
+    openings
+      .map((m) => {
+        const close = appState.ledger.find((x) => x.shift === m.shift && x.type === 'Cierre');
+        return row(
+          esc(m.date + ' · Fondo ' + money(m.amount)) +
+            '<br><small>' +
+            esc(
+              close
+                ? 'Cierre ' +
+                    close.date +
+                    ' · Contado ' +
+                    money(close.counted) +
+                    ' · Diferencia ' +
+                    money(close.counted - close.expected)
+                : 'Abierto',
+            ) +
+            '</small>',
+          button('Ver corte', "viewShift('" + m.id + "')"),
+        );
+      })
+      .join(''),
+  );
+}
+function viewShift(id) {
+  const start = byId('ledger', id),
+    ms = appState.ledger.filter((m) => m.shift === start.shift),
+    close = ms.find((x) => x.type === 'Cierre');
+  const detail =
+    methods.map((k) => row(k, money(sum(ms, (m) => perMethod(m, k, true))))).join('') +
+    (close
+      ? row('Efectivo esperado', money(close.expected)) +
+        row('Efectivo contado', money(close.counted)) +
+        row('Diferencia', money(close.counted - close.expected)) +
+        (close.notesCount || [])
+          .filter((x) => x.count)
+          .map((x) => row(money(cents(x.value)), esc(x.count) + ' piezas'))
+          .join('')
+      : '') +
+    movesHtml(ms);
+  popup(
+    'Turno del ' + start.date,
+    '<div id="cut-print">' +
+      detail +
+      '</div>' +
+      button('Imprimir / PDF', "printDoc($id('cut-print').innerHTML)"),
+  );
+}
+async function excelReport() {
+  const [from, to] = page === 'home' ? range() : [val('cash-day'), val('cash-day')];
+  const within = (x) => x.date >= from && x.date <= to;
+  const cell = (v) => ({ type: typeof v === 'number' ? Number : String, value: v ?? '' });
+  const sheet = (head, rows) => [
+    head.map((h) => ({ ...cell(h), fontWeight: 'bold', backgroundColor: '#723A50', color: '#FFFFFF' })),
+    ...rows.map((r) => r.map(cell)),
+  ];
+  const ms = appState.ledger.filter(within);
+  const visits = sheet(
+    ['Folio', 'Fecha', 'Inicio', 'Fin', 'Cliente', 'Especialista', 'Servicios', 'Estado', 'Pagado MXN', 'Saldo MXN'],
+    appState.appointments
+      .filter(within).sort(chronological)
+      .map((a) => [
+        folio(a),
+        a.date,
+        a.time, endOf(a),
+        a.client_name,
+        staff(a.specialist_id),
+        description(a),
+        statuses[a.status]?.[0] || '',
+        paid(a) / 100,
+        occupies(a) && due(a) != null ? due(a) / 100 : '',
+      ]),
+  );
+  const ledger = sheet(
+    [
+      'Movimiento',
+      'Fecha',
+      'Concepto',
+      'Método',
+      'Importe MXN',
+      'Propina MXN',
+      ...methods,
+      'Descuento',
+      'Diferencia',
+      'Turno',
+      'Cita',
+    ],
+    ms.map((m) => [
+      m.seq || m.id,
+      m.date,
+      m.type,
+      m.method,
+      m.amount / 100,
+      (m.tip || 0) / 100,
+      ...portions(m).map((n) => n / 100),
+      (m.discount || 0) / 100,
+      m.type === 'Cierre' ? (m.counted - m.expected) / 100 : '',
+      m.shift,
+      m.appointment || '',
+    ]),
+  );
+  const report = sheet(
+    ['Desde', 'Hasta', 'Ingresos netos', 'Gastos', 'Propinas', 'Diferencias'],
+    [
+      [
+        from,
+        to,
+        sum(ms, revenue) / 100,
+        -sum(ms, (m) => (m.type === 'Gasto' ? m.amount : 0)) / 100,
+        sum(ms, (m) => m.tip || 0) / 100,
+        sum(ms, (m) => (m.type === 'Cierre' ? m.counted - m.expected : 0)) / 100,
+      ],
+    ],
+  );
+  const sheets = [report, ledger, visits];
+  await window.writeExcel(sheets, {
+    sheets: ['Resumen', 'Movimientos', 'Citas'],
+    columns: sheets.map((s) => s[0].map(() => ({ width: 22 }))),
+    fileName: 'Lerch-' + from + '-' + to + '.xlsx',
+  });
+}
+function savePDF() {
+  printDoc('<h3>Corte · ' + range().join(' a ') + '</h3>' + $id('summary').innerHTML);
+}
+function ticketHeader() {
+  return `<div class="ticket-head"><span class="ln-logo"></span><h2>${esc(pref.name)}</h2><p>${esc(pref.address)} · ${esc(pref.phone)}</p></div>`;
+}
+
+;
+// ===== horario =====
+// Rangos manuales del mismo día. Las citas antiguas conservan la duración del catálogo.
+const chronological = (a,b) => a.date.localeCompare(b.date) || timeToMins(a.time)-timeToMins(b.time);
+const endOf = a => a.end_time || minsToTime(timeToMins(a.time)+duration(a));
+const validClock = t => /^([01]\d|2[0-3]):[0-5]\d$/.test(t);
+function serviceGroups(base) {
+  const groups=[];
+  base.items.forEach((item,index)=>{
+    const specialist_id=(index && !editing && $id('who-'+item.id)?.value)||base.specialist_id;
+    if(groups.at(-1)?.specialist_id===specialist_id) groups.at(-1).items.push(item);
+    else groups.push({specialist_id,procedure_id:item.id,items:[item]});
+  });
+  return groups;
+}
+function segments(base) {
+  const groups=serviceGroups(base);
+  const times=[base.time,...groups.slice(1).map(g=>$id('change-'+g.procedure_id)?.value),base.end_time];
+  check(times.every(validClock),'Indica el inicio, el fin y los cambios de especialista.');
+  check(times.every((t,i)=>!i||t>times[i-1]),'Las horas deben avanzar dentro del mismo día.');
+  return groups.map((g,i)=>({...base,...g,time:times[i],end_time:times[i+1]}));
+}
+function refreshAvailableTimes(preferred) {
+  if(preferred) setVal('apt-time',preferred);
+  const base={date:val('apt-date'),time:val('apt-time'),end_time:val('apt-end'),
+    specialist_id:val('apt-specialist'),items:selectedItems()};
+  const panel=$id('changes'), feedback=$id('availability-feedback');
+  const groups=serviceGroups(base).slice(1);
+  const key=JSON.stringify(groups.map(g=>[g.specialist_id,g.procedure_id]));
+  if(panel.dataset.key!==key){
+    const prev=Object.fromEntries([...panel.querySelectorAll('input')].map(el=>[el.id,el.value]));
+    panel.innerHTML=groups.map(g=>{
+      const id='change-'+g.procedure_id;
+      return field('Inicio con '+staff(g.specialist_id)+' · '+g.items[0].name,id,'time',prev[id]||'','required step="60" oninput="refreshAvailableTimes()"');
+    }).join('');
+    panel.dataset.key=key;
+  }
+  feedback.className='small mb-3 text-muted';
+  if(!base.time || !base.end_time || !base.date){
+    feedback.textContent='Escribe ambas horas del mismo día. Puedes elegir cualquier minuto.';
+    return;
+  }
+  try {
+    const rows=segments(base);
+    if(occupies({status:val('apt-status')})){
+      for(const date of visitDates(base.date)) for(const row of rows){
+        const a={...row,date};
+        check(!blocked(a),'Hay un bloqueo el '+date+' para '+staff(a.specialist_id)+'.');
+        check(!appState.appointments.some(b=>b.id!==editing?.id&&clashes(a,b)),
+          'Ya existe otra cita en ese horario el '+date+' con '+staff(a.specialist_id)+'.');
+      }
+    }
+    feedback.textContent=duration(base)+' min · '+rows.map(r=>staff(r.specialist_id)+' '+slots(r)).join(' · ');
+  }catch(err){
+    feedback.className='small mb-3 text-danger';
+    feedback.textContent=err.message;
+  }
+}
+// Mostrar huecos continuos en lugar de generar una opción por minuto.
+function freePeriods(id,day) {
+  const busy=appState.appointments.filter(a=>a.specialist_id===id && a.date===day && occupies(a))
+    .map(a=>[timeToMins(a.time),timeToMins(a.time)+duration(a)]);
+  for(const b of appState.blocks)
+    if((b.staff==='all'||b.staff===id)&&b.date<=day&&day<=b.until)
+      busy.push([timeToMins(b.start),timeToMins(b.end)]);
+  let cursor=0;
+  const periods=[];
+  for(const [start,end] of busy.sort((a,b)=>a[0]-b[0])){
+    if(start>cursor) periods.push([cursor,start]);
+    cursor=Math.max(cursor,end);
+  }
+  if(cursor<1439) periods.push([cursor,1439]);
+  return periods;
+}
+
+;
+// ===== aplicacion =====
 // js/core/utilidades.js
 // ==================== UTILIDADES DE FECHA Y FORMATO ====================
 function getTodayISO() {
@@ -51,18 +1039,7 @@ let appState = {
   departments: [],
   procedures: [],
   specialists: [],
-  schedules: {
-    slotInterval: 30,
-    days: {
-      1: { open: true, start: '08:00', end: '19:30' },
-      2: { open: true, start: '08:00', end: '19:30' },
-      3: { open: true, start: '08:00', end: '19:30' },
-      4: { open: true, start: '08:00', end: '19:30' },
-      5: { open: true, start: '08:00', end: '20:00' },
-      6: { open: true, start: '08:00', end: '18:00' },
-      0: { open: false, start: '08:00', end: '15:00' },
-    },
-  },
+  blocks: [],
   clients: [],
   members: [],
   appointments: [],
@@ -275,7 +1252,7 @@ function renderClients() {
   panel.innerHTML =
     '<p class="text-muted">Sin coincidencias. Puedes agregar un cliente con el botón superior.</p>';
   if (!c) return;
-  const visits = c.visits.sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time));
+  const visits = c.visits.sort((a, b) => b.date.localeCompare(a.date) || a.time.localeCompare(b.time));
   panel.innerHTML =
     '<h4 class="brand-serif">' +
     escapeHtml(c.name) +
@@ -425,14 +1402,14 @@ async function setupFirestoreListeners() {
     appointments: root.collection('appointments'),
   };
   if (desk()) {
-    for (const key of ['plans', 'blocks']) sources[key] = root.collection(key);
+    sources.blocks = col('blocks');
     if (['cash', 'home', 'clients', 'calendar', 'appointments'].includes(page))
       sources.ledger = col('ledger');
     if (page === 'cash') sources.registers = col('registers');
     if (page === 'appointments') sources.requests = col('requests');
     if (admin() && page === 'home') sources.audit = col('audit');
     for (const key of ['specialists', 'departments', 'clients']) sources[key] = root.collection(key);
-    sources.schedules = root.collection('settings').doc('schedules');
+
     if (admin() && page === 'team') sources.members = accessRef();
   } else {
     sources.appointments = sources.appointments.where('specialist_id', '==', profile.specialist_id);
@@ -454,19 +1431,17 @@ async function setupFirestoreListeners() {
                 const full = ready.size === Object.keys(sources).length;
                 setSyncStatus(full ? 'Sincronizado' : 'Sincronización pendiente', full);
                 if (!loaded && !confirmed) return;
-                if (key === 'schedules')
-                  appState.schedules = withOpening(snapshot.data() || JSON.parse(emptyState).schedules);
-                else {
+                {
                   const docs = snapshot.docs || (snapshot.exists ? [snapshot] : []);
                   const records=docs.map(d=>({...d.data(),id:d.id}));
                   appState[key] = key==='specialists'?records.filter(x=>!receptionOnly(x)):
-                    key==='plans'?records.map(withOpening):records;
+                    records;
                 }
                 loaded = true;
                 resolve();
                 if (mounted) {
                   refreshEntireUI();
-                  if (['appointments','plans','blocks','schedules'].includes(key) && $id('appointmentModal')?.classList.contains('show'))
+                  if (['appointments','blocks'].includes(key) && $id('appointmentModal')?.classList.contains('show'))
                     refreshAvailableTimes(val('apt-time'));
                 }
               } catch (e) {
@@ -669,7 +1644,7 @@ function renderAllAppointmentsList() {
       }
       return true;
     })
-    .sort((a, b) => `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`));
+    .sort(chronological);
 
   $id('list-count').textContent=filtered.length+(filtered.length===1?' cita':' citas');
   const container = document.getElementById('all-appointments-list');
@@ -684,6 +1659,10 @@ function openAppointmentModal(editId = null) {
   if (!desk()) return;
   const original = appState.appointments.find((a) => a.id === editId);
   editing = original || null;
+  setVal('apt-time',original?.time||'');
+  setVal('apt-end',original?endOf(original):'');
+  $id('changes').replaceChildren();
+  delete $id('changes').dataset.key;
   $id('more-dates').replaceChildren();
   setVal('repeat', 0);
   setVal('copies', 2);
@@ -783,6 +1762,7 @@ async function saveAppointment(e) {
     specialist_id: document.getElementById('apt-specialist').value,
     date: document.getElementById('apt-date').value,
     time: timeVal,
+    end_time: val('apt-end'),
     client_name: document.getElementById('apt-client-name').value.trim(),
     client_phone: document.getElementById('apt-client-phone').value.trim(),
     deposit: Number(document.getElementById('apt-deposit').value || 0),
@@ -795,6 +1775,13 @@ async function saveAppointment(e) {
   submit.disabled = true;
   try {
     await writeBooking(id, data);
+  } catch(error) {
+    const feedback=$id('availability-feedback');
+    feedback.className='small text-danger mb-3';
+    feedback.textContent=error.message;
+    feedback.scrollIntoView({block:'center'});
+    showToast(error.message);
+    return;
   } finally {
     submit.disabled = false;
   }
@@ -1087,54 +2074,6 @@ function deleteSpecialist(id) {
 }
 
 // js/features/horarios.js
-function renderSchedules() {
-  document.getElementById('schedule-interval-select').value = appState.schedules.slotInterval || 30;
-  const order = [1, 2, 3, 4, 5, 6, 0];
-  const container = document.getElementById('schedules-container');
-
-  container.innerHTML = order
-    .map((d) => {
-      const cfg = appState.schedules.days[d] || { open: false, start: '08:00', end: '19:30' };
-      return `
-      <div class="d-flex align-items-center justify-content-between py-2 border-bottom" style="border-color: var(--ln-border) !important;">
-        <div class="form-check form-switch mb-0">
-          <input class="form-check-input" type="checkbox" id="day-sw-${d}" ${cfg.open ? 'checked' : ''} onchange="updateScheduleDay(${d}, 'open', this.checked)" />
-          <label class="form-check-label small fw-bold" for="day-sw-${d}">${DAY_NAMES[d]}</label>
-        </div>
-        ${
-          cfg.open
-            ? `
-          <div class="d-flex align-items-center gap-1">
-            <input type="time" value="${cfg.start}" onchange="updateScheduleDay(${d}, 'start', this.value)" class="form-control form-control-sm" style="width: 105px;" />
-            <span class="small text-muted">a</span>
-            <input type="time" value="${cfg.end}" onchange="updateScheduleDay(${d}, 'end', this.value)" class="form-control form-control-sm" style="width: 105px;" />
-          </div>
-        `
-            : `<span class="badge bg-light text-muted border">Cerrado</span>`
-        }
-      </div>
-    `;
-    })
-    .join('');
-}
-
-async function updateScheduleDay(dayIdx, field, val) {
-  appState.schedules.days[dayIdx][field] = val;
-  await syncSchedules();
-  renderSchedules();
-  showToast('Horario actualizado');
-}
-
-async function updateSlotInterval() {
-  appState.schedules.slotInterval = Number(document.getElementById('schedule-interval-select').value);
-  await syncSchedules();
-  showToast('Intervalo de horarios actualizado');
-}
-
-async function syncSchedules() {
-  await userRoot().collection('settings').doc('schedules').set(appState.schedules);
-}
-
 // js/ui/confirmacion.js
 // ==================== CONFIRMACIÓN DE ELIMINACIÓN ====================
 function openConfirmDelete(title, text, onConfirm) {
@@ -1256,6 +2195,7 @@ function items(a) {
   );
 }
 function duration(a) {
+  if(a.end_time && a.time) return timeToMins(a.end_time)-timeToMins(a.time);
   return items(a).reduce((s, x) => s + Number(x.duration), 0);
 }
 function cost(a) {
@@ -1340,22 +2280,13 @@ function updateDepositSummary() {
     price = cost(draft),
     d = cents(val('apt-deposit'));
   $id('summary-price').textContent =
-    (price == null ? 'Por definir' : money(price)) + ' · ' + duration(draft) + ' min';
+    (price == null ? 'Por definir' : money(price));
   $id('summary-deposit').textContent = money(d);
   $id('summary-balance').textContent = price == null ? 'Pendiente' : money(price - d);
 }
-function dayPlan(id, date) {
-  const dow = parseISO(date).getDay();
-  return byId('plans', id)?.days?.[dow] || appState.schedules.days[dow];
-}
 function blocked(a) {
-  const start = timeToMins(a.time),
-    end = start + duration(a),
-    plan = dayPlan(a.specialist_id, a.date);
+  const start=timeToMins(a.time), end=start+duration(a);
   return (
-    !plan?.open ||
-    start < timeToMins(plan.start) ||
-    end > timeToMins(plan.end) ||
     appState.blocks.some(
       (b) =>
         (b.staff === 'all' || b.staff === a.specialist_id) &&
@@ -1374,36 +2305,6 @@ function clashes(a, b) {
     timeToMins(a.time) < timeToMins(b.time) + duration(b) &&
     timeToMins(b.time) < timeToMins(a.time) + duration(a)
   );
-}
-function refreshAvailableTimes(preferred = null) {
-  const sel = $id('apt-time'),
-    fb = $id('availability-feedback'),
-    a = { date: val('apt-date'), specialist_id: val('apt-specialist'), items: selectedItems() };
-  sel.replaceChildren();
-  if (!a.date || !a.specialist_id || !a.items.length) return;
-  const plan = dayPlan(a.specialist_id, a.date);
-  const days=visitDates(a.date);
-  if (plan?.open)
-    for (
-      let i = timeToMins(plan.start);
-      i + Number(a.items[0].duration) <= timeToMins(plan.end);
-      i += Math.max(5, Number(appState.schedules.slotInterval) || 30)
-    ) {
-      a.time = minsToTime(i);
-      if (days.every(date=>canPlace({...a,date}))) sel.add(new Option(slots(a), a.time));
-    }
-  const available=sel.options.length;
-  if (preferred && available) {
-    sel.value = preferred;
-    if (!sel.value) sel.add(new Option('Elige otra hora', '', true, true), 0);
-  }
-  fb.className = 'small mb-3 text-muted';
-  fb.textContent = sel.value
-    ? 'Duración total de ' + duration(a) + ' min'
-    : !available && days.length>1 ? 'Sin horario común. Revisa las fechas o cambia de especialista.'
-      : sel.options.length
-      ? 'Selecciona una hora disponible'
-      : 'Sin horarios disponibles. Cambia el día o la especialista.';
 }
 function audit(tx, action, target) {
   tx.set(col('audit').doc(), { action, target, actor: currentUser.uid, at: stamp(), date: today() });
@@ -1674,7 +2575,8 @@ function drawCash() {
       'Citas por cobrar',
       appState.appointments
         .filter((a) => a.date === val('cash-day') && occupies(a) && a.status !== 'finalizada')
-        .map((a) => row(esc(a.time + ' · ' + a.client_name), button('Cobrar', "checkout('" + a.id + "')")))
+        .sort(chronological)
+        .map((a) => row(esc(slots(a) + ' · ' + a.client_name), button('Cobrar', "checkout('" + a.id + "')")))
         .join(''),
     ) +
     panel('Movimientos del turno', movesHtml(ms)) +
@@ -1736,7 +2638,7 @@ function bars(entries) {
 function overview() {
   const [from, to] = range(),
     inside = (a) => a.date >= from && a.date <= to;
-  const all = appState.appointments.filter(inside),
+  const all = appState.appointments.filter(inside).sort(chronological),
     done = all.filter((a) => a.status === 'finalizada'),
     ms = (appState.ledger || []).filter(inside),
     counts = new Map();
@@ -1746,42 +2648,9 @@ function overview() {
       ms.filter((m) => m.type === 'Gasto'),
       (m) => m.amount,
     );
-  let available = 0;
-  for (let d = parseISO(from); d <= parseISO(to); d.setDate(d.getDate() + 1)) {
-    const date = [
-      d.getFullYear(),
-      String(d.getMonth() + 1).padStart(2, '0'),
-      String(d.getDate()).padStart(2, '0'),
-    ].join('-');
-    for (const s of team()) {
-      const plan = dayPlan(s.id, date);
-      if (!plan?.open) continue;
-      const start = timeToMins(plan.start),
-        end = timeToMins(plan.end);
-      const ranges = (appState.blocks || [])
-        .filter((b) => (b.staff === 'all' || b.staff === s.id) && b.date <= date && b.until >= date)
-        .map((b) => [timeToMins(b.start), timeToMins(b.end)])
-        .sort((a, b) => a[0] - b[0]);
-      let t = start;
-      for (const [l, r] of ranges) {
-        available += Math.max(0, Math.min(end, l) - t);
-        t = Math.max(t, r);
-      }
-      available += Math.max(0, end - t);
-    }
-  }
   const active = all.filter(occupies),
     pending = active.filter((a) => a.status !== 'finalizada');
-  const occupancy = available
-    ? Math.round(
-        (sum(
-          active.filter((a) => team().some((s) => s.id === a.specialist_id)),
-          duration,
-        ) *
-          100) /
-          available,
-      ) + '%'
-    : '—';
+  const bookedMinutes=sum(active,duration);
   $id('summary').innerHTML =
     `<div class="intro"><div><small>${from} · ${to}</small><h2>${desk() ? 'Resumen de ' + esc(pref.name) + '' : 'Mis reservas'}</h2></div>${desk() ? button('Nueva cita', 'openAppointmentModal()') : ''}</div>` +
     stats([
@@ -1803,7 +2672,7 @@ function overview() {
             ),
           ],
           ['Saldo de citas', pending.some((a) => due(a) == null) ? 'Por definir' : money(sum(pending, due))],
-          ['Ocupación estimada', occupancy],
+          ['Tiempo reservado',Math.floor(bookedMinutes/60)+' h '+bookedMinutes%60+' min'],
         ]) +
         stats([
           ['Gastos', money(expenses)],
@@ -1861,29 +2730,6 @@ function staffOptions() {
   return team()
     .map((s) => `<option value="${esc(s.id)}">${esc(s.name)}</option>`)
     .join('');
-}
-function customSchedule() {
-  const id = val('plan-staff');
-  if (!id) return;
-  const days = byId('plans', id)?.days || appState.schedules.days;
-  popup(
-    'Horario de ' + staff(id),
-    [1, 2, 3, 4, 5, 6, 0]
-      .map(
-        (i) =>
-          `<div class="minirow"><label><input type="checkbox" id="op${i}" ${days[i].open ? 'checked' : ''}> ${DAY_NAMES[i]}</label><div><input type="time" required id="st${i}" value="${days[i].start}"> – <input type="time" required id="en${i}" value="${days[i].end}"></div></div>`,
-      )
-      .join('') + '<label><input type="checkbox" id="restore-plan"> Volver al horario general</label>',
-    async () => {
-      if ($id('restore-plan').checked) return doc('plans', id).delete();
-      const days = {};
-      for (let i = 0; i < 7; i++) {
-        days[i] = { open: $id('op' + i).checked, start: val('st' + i), end: val('en' + i) };
-        check(!days[i].open || days[i].start < days[i].end, 'Revisa ' + DAY_NAMES[i]);
-      }
-      await doc('plans', id).set({ days, openingVersion: 31 });
-    },
-  );
 }
 function blockTime() {
   popup(
@@ -2015,7 +2861,7 @@ function requestForm(internal = false) {
       opts(serviceNames) +
       '</datalist>' +
       field('Fecha preferida', 'rq-date', 'date', today(), 'required min="' + today() + '"') +
-      field('Hora preferida', 'rq-time', 'time', '08:00') +
+      field('Hora preferida', 'rq-time', 'time', '', 'required step="60"') +
       '<p class="small text-muted">El salón revisará la disponibilidad. El envío no confirma la cita.</p>',
     async () => {
       const name = val('rq-name').trim(),
@@ -2067,9 +2913,6 @@ function drawExtras() {
           .join(''),
     );
   if (admin() && page === 'team') {
-    const prev = val('plan-staff');
-    $id('plan-staff').innerHTML = staffOptions();
-    if (team().some((x) => x.id === prev)) setVal('plan-staff', prev);
     $id('blocklist').innerHTML = appState.blocks
       .map((b) =>
         row(
@@ -2157,7 +3000,7 @@ function incomeChart(ms, from, to) {
 const commonShell =
   '  <div id="main-app" class="d-none">\n\n    <!-- SIDEBAR PARA ESCRITORIO -->\n    <aside class="app-sidebar d-none d-lg-flex flex-column justify-content-between p-4">\n      <div>\n<div class="mb-3 text-center"><span class="ln-logo" role="img" aria-label="Lerch Nails"></span><div>\n            <span id="sidebar-conn-badge" class="badge rounded-pill bg-warning-subtle text-warning-emphasis" style="font-size: 0.68rem;">Conectando…</span>\n          </div>\n        </div>\n\n        <button type="button" onclick="openAppointmentModal()" class="btn btn-ln-primary w-100 py-2.5 mb-4">\n          <i class="fas fa-plus me-2"></i>Agendar Nueva Cita\n        </button>\n\n        <nav class="d-flex flex-column gap-2"><a href="dashboard.html" class="nav-pill-ln" data-tab="home"><i class="fas fa-chart-simple"></i>Inicio</a>\n          <a href="calendario.html" class="nav-pill-ln" data-tab="calendar">\n            <i class="fas fa-calendar-days fa-fw"></i> Calendario & Agenda\n          </a>\n          <a href="citas.html" class="nav-pill-ln" data-tab="appointments">\n            <i class="fas fa-list-check fa-fw"></i> Todas las Citas\n          </a><a href="caja.html" class="nav-pill-ln desk-only" data-tab="cash"><i class="fas fa-wallet"></i>Caja</a>\n<a href="clientes.html" class="nav-pill-ln" data-tab="clients"><i class="fas fa-address-book fa-fw"></i><span>Clientes</span></a>\n          <a href="servicios.html" class="nav-pill-ln" data-tab="catalog">\n            <i class="fas fa-hand-sparkles fa-fw"></i> Departamentos & Servicios\n          </a>\n          <a href="equipo.html" class="nav-pill-ln" data-tab="team">\n            <i class="fas fa-user-group fa-fw"></i> Especialistas & Horarios\n          </a>\n        </nav>\n      </div>\n\n      <div class="pt-3 border-top" style="border-color: var(--ln-border) !important;">\n        <div class="d-flex align-items-center gap-2 mb-3">\n          <div id="desktop-avatar" class="rounded-circle text-white fw-bold d-flex align-items-center justify-content-center" style="width: 38px; height: 38px; background: var(--ln-primary); font-size: 0.85rem;">LN</div>\n          <div class="overflow-hidden">\n            <div id="desktop-user-name" class="fw-bold small text-truncate">Lerch Admin</div>\n            <div id="desktop-user-email" class="text-muted text-truncate" style="font-size: 0.75rem;">studio@lerchnails.com</div>\n          </div>\n        </div>\n        <div class="d-flex gap-2">\n\n          <button type="button" onclick="handleLogout()" class="btn btn-sm btn-outline-danger rounded-3" title="Cerrar sesión">\n            <i class="fas fa-right-from-bracket"></i>\n          </button>\n        </div>\n      </div>\n    </aside>\n\n    <!-- CONTENIDO PRINCIPAL -->\n    <div class="app-main-content">\n\n      <!-- BARRA SUPERIOR (HEADER) -->\n      <header class="sticky-top bg-white border-bottom px-3 px-md-4 py-3 d-flex align-items-center justify-content-between" style="border-color: var(--ln-border) !important; z-index: 1015;">\n        <div class="d-flex align-items-center gap-2">\n<div><div class="d-lg-none" style="width:145px"><span class="ln-logo" role="img" aria-label="Lerch Nails"></span></div>\n            <h5 id="page-header-title" class="fw-bold mb-0 d-none d-lg-block">Calendario de Citas</h5>\n            <small id="mobile-conn-label" class="text-muted d-lg-none" style="font-size: 0.72rem;">Conectando…</small>\n          </div>\n        </div>\n\n        <div class="d-flex align-items-center gap-2">\n\n          <button type="button" onclick="handleLogout()" class="btn btn-sm btn-light border rounded-3 d-lg-none text-danger" title="Salir">\n            <i class="fas fa-right-from-bracket"></i>\n          </button>\n        </div>\n      </header>\n\n      <!-- BANNER FLOTANTE DE ALERTA URGENTE (5 MINUTOS ANTES DE CITA) -->\n      <div id="urgent-5min-banner" class="d-none mx-3 mx-md-4 mt-3 p-3 rounded-4 text-white urgent-alert-pulse" style="background: linear-gradient(135deg, #be5a78, #8c2f4b);">\n        <div class="d-flex align-items-start justify-content-between gap-3">\n          <div class="d-flex align-items-start gap-3">\n            <div class="rounded-circle bg-white text-danger d-flex align-items-center justify-content-center flex-shrink-0 mt-1" style="width: 42px; height: 42px;">\n              <i class="fas fa-bell fa-beat fs-5" style="color: var(--ln-primary);"></i>\n            </div>\n            <div>\n              <span class="badge bg-white text-dark rounded-pill mb-1 fw-bold">\n                <i class="fas fa-clock me-1 text-danger"></i>PRÓXIMA CITA\n              </span>\n              <h6 id="urgent-alert-title" class="fw-bold mb-1">Clienta: Fernanda López · 14:30</h6>\n              <p id="urgent-alert-desc" class="small mb-0 opacity-90">Procedimiento: Gelish + Diseño · Especialista: Lerch</p>\n            </div>\n          </div>\n          <button type="button" onclick="dismissUrgentBanner()" class="btn btn-sm btn-light rounded-pill px-3 fw-bold">\n            Entendido\n          </button>\n        </div>\n      </div>\n<div id="screen"></div>    </div>\n\n    <!-- BOTÓN FLOTANTE MÓVIL (+) -->\n    <button type="button" onclick="openAppointmentModal()" class="btn btn-ln-primary fab-add-btn shadow-lg" aria-label="Nueva cita">\n      <i class="fas fa-plus"></i>\n    </button>\n\n    <!-- BARRA DE NAVEGACIÓN INFERIOR PARA MÓVIL -->\n    <nav class="mobile-bottom-nav" aria-label="Secciones"><a href="dashboard.html" class="mobile-nav-item" data-tab="home"><i class="fas fa-chart-simple"></i>Inicio</a>\n      <a href="calendario.html" class="mobile-nav-item" data-tab="calendar">\n        <i class="fas fa-calendar-days"></i>\n        <span>Calendario</span>\n      </a>\n      <a href="citas.html" class="mobile-nav-item" data-tab="appointments">\n        <i class="fas fa-list-check"></i>\n        <span>Citas</span>\n      </a><a href="caja.html" class="mobile-nav-item desk-only" data-tab="cash"><i class="fas fa-wallet"></i>Caja</a>\n<a href="clientes.html" class="mobile-nav-item" data-tab="clients"><i class="fas fa-address-book fa-fw"></i><span>Clientes</span></a>\n      <a href="servicios.html" class="mobile-nav-item" data-tab="catalog">\n        <i class="fas fa-hand-sparkles"></i>\n        <span>Servicios</span>\n      </a>\n      <a href="equipo.html" class="mobile-nav-item" data-tab="team">\n        <i class="fas fa-user-group"></i>\n        <span>Equipo</span>\n      </a>\n    </nav></div>';
 const commonDialogs =
-  '<div id="receipt"></div><div class="modal fade" id="extras" tabindex="-1"><div class="modal-dialog modal-dialog-centered modal-dialog-scrollable"><form class="modal-content rounded-4" id="extra-form"><div class="modal-header"><h4 id="extra-title" class="brand-serif"></h4><button class="btn-close" type="button" data-bs-dismiss="modal" aria-label="Cerrar"></button></div><div id="extra-content" class="modal-body"></div><div class="modal-footer"><button type="button" class="btn btn-light" data-bs-dismiss="modal">Cerrar</button><button id="extra-save" type="submit" class="btn btn-ln-primary">Guardar</button></div></form></div></div>\n\n  <!-- ========================================================================\n       MODALES BOOTSTRAP 5\n       ======================================================================== -->\n\n  <!-- MODAL 1: AGENDAR / EDITAR CITA -->\n  <div class="modal fade" id="appointmentModal" tabindex="-1" aria-hidden="true">\n    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">\n      <div class="modal-content rounded-4 border-0 shadow-lg">\n        <div class="modal-header border-bottom" style="border-color: var(--ln-border) !important;">\n          <h5 class="modal-title fw-bold" id="appointmentModalTitle">\n            <i class="fas fa-calendar-plus me-2" style="color: var(--ln-primary);"></i>Agendar Cita\n          </h5>\n          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>\n        </div>\n        <form id="appointment-form" onsubmit="saveAppointment(event)">\n          <div class="modal-body p-4">\n            <input type="hidden" id="apt-id" />\n\n            <!-- Procedimiento (Lista) -->\n            <div class="mb-3">\n              <label class="form-label small fw-bold">Procedimiento <span class="text-danger">*</span></label>\n              <select id="apt-procedure" onchange="onProcedureSelectChange()" class="form-select fw-semibold" required></select><details class="mt-2"><summary>Agregar más servicios</summary><div id="addons" onchange="onProcedureSelectChange()"></div></details>\n            </div>\n\n            <!-- Especialista que lo realizará -->\n            <div class="mb-3">\n              <label class="form-label small fw-bold">Especialista que lo realizará <span class="text-danger">*</span></label>\n              <select id="apt-specialist" onchange="refreshAvailableTimes()" class="form-select fw-semibold" required></select>\n            </div>\n\n            <!-- Fecha y Horario -->\n            <div class="row g-2 mb-3">\n              <div class="col-6">\n                <label class="form-label small fw-bold">Fecha <span class="text-danger">*</span></label>\n                <input type="date" id="apt-date" onchange="refreshAvailableTimes()" class="form-control fw-semibold" required />\n              </div>\n              <div class="col-6">\n                <label class="form-label small fw-bold">Horario <span class="text-danger">*</span></label>\n                <select id="apt-time" class="form-select fw-semibold" required></select>\n              </div>\n            </div>\n\n            <div id="availability-feedback" class="alert alert-success py-2 px-3 small rounded-3 mb-3">\n              <i class="fas fa-circle-check me-1"></i> Horario disponible.\n            </div>\n\n            <!-- Nombre de la clienta y Teléfono -->\n            <div class="mb-3">\n              <label class="form-label small fw-bold">Nombre de la clienta <span class="text-danger">*</span></label>\n              <div class="input-group">\n                <span class="input-group-text bg-white"><i class="fas fa-user text-muted"></i></span>\n                <input type="text" id="apt-client-name" autocomplete="off" oninput="suggestClients()" class="form-control" required placeholder="Ej. Mariana Hernández" />\n              </div>\n<div id="matches" class="list-group mt-2"></div><small class="text-muted">Al agendar se guardará el contacto. Un teléfono diferente crea otra ficha.</small>            </div>\n\n            <div class="row g-2 mb-3">\n              <div class="col-6">\n                <label class="form-label small fw-bold">Número telefónico <span class="text-danger">*</span></label>\n                <div class="input-group">\n                  <span class="input-group-text bg-white"><i class="fas fa-phone text-muted"></i></span>\n                  <input type="tel" id="apt-client-phone" class="form-control" required placeholder="55 1234 5678" />\n                </div>\n              </div>\n              <div class="col-6">\n                <label class="form-label small fw-bold">Anticipo ($ Opcional)</label>\n                <div class="input-group">\n                  <span class="input-group-text bg-white fw-bold text-success">$</span>\n                  <input type="number" id="apt-deposit" oninput="updateDepositSummary()" min="0" step="0.01" class="form-control" placeholder="0" />\n                </div>\n              </div>\n            </div><select class="form-select mb-2" aria-label="Método del anticipo" id="deposit-method"><option>Efectivo</option><option>Tarjeta</option><option>Transferencia</option></select><small>Los abonos posteriores se registran desde Cobrar.</small>\n\n            <!-- Resumen de costo y saldo -->\n            <div class="p-3 rounded-3 mb-3 d-flex justify-content-between align-items-center" style="background: var(--ln-primary-light);">\n              <div>\n                <div class="small text-muted">Total: <strong id="summary-price">$0</strong></div>\n                <div class="small text-success">Pagado: <strong id="summary-deposit">$0</strong></div>\n              </div>\n              <div class="text-end">\n                <span class="small text-muted d-block">Saldo restante</span>\n                <strong id="summary-balance" class="fs-5" style="color: var(--ln-primary-dark);">$0</strong>\n              </div>\n            </div>\n\n            <!-- Estatus de la cita -->\n            <div class="mb-3">\n              <label class="form-label small fw-bold">Estatus de la cita <span class="text-danger">*</span></label>\n              <select id="apt-status" class="form-select fw-bold">\n                <option value="reservada">🟡 Reservada</option>\n                <option value="en_proceso">🔵 En proceso</option>\n<option value="confirmada">Confirmada</option><option value="cancelada">Cancelada</option><option value="ausente">No asistió</option>\n              </select>\n            </div>\n\n            <!-- Notas opcionales -->\n            <div>\n              <label class="form-label small fw-bold">Notas / Diseño (Opcional)</label>\n              <input type="text" id="apt-notes" class="form-control" placeholder="Ej. Efecto aura rosa, retiro previo..." />\n            </div>\n          </div>\n\n          <div class="modal-footer border-top" style="border-color: var(--ln-border) !important;">\n            <button type="button" class="btn btn-light rounded-3 fw-semibold" data-bs-dismiss="modal">Cancelar</button>\n            <button type="submit" class="btn btn-ln-primary px-4">\n              <i class="fas fa-check me-1"></i> Guardar Cita\n            </button>\n          </div>\n        </form>\n      </div>\n    </div>\n  </div>\n\n  <!-- MODAL 2: DEPARTAMENTO (CRUD) -->\n  <div class="modal fade" id="departmentModal" tabindex="-1" aria-hidden="true">\n    <div class="modal-dialog modal-dialog-centered">\n      <div class="modal-content rounded-4 border-0 shadow">\n        <div class="modal-header">\n          <h5 class="modal-title fw-bold" id="deptModalTitle">Departamento</h5>\n          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>\n        </div>\n        <form onsubmit="saveDepartment(event)">\n          <div class="modal-body p-4">\n            <input type="hidden" id="dept-id" />\n            <div class="mb-3">\n              <label class="form-label small fw-bold">Nombre del Departamento</label>\n              <input type="text" id="dept-name" class="form-control" required placeholder="Ej. Uñas Acrílicas & Gel" />\n            </div>\n            <div class="row g-2">\n              <div class="col-6">\n                <label class="form-label small fw-bold">Color</label>\n                <input type="color" id="dept-color" class="form-control form-control-color w-100" value="#be5a78" />\n              </div>\n              <div class="col-6">\n                <label class="form-label small fw-bold">Icono FontAwesome</label>\n                <select id="dept-icon" class="form-select">\n                  <option value="fa-hand-sparkles">Uñas / Manicura</option>\n                  <option value="fa-spa">Spa / Pedicura</option>\n                  <option value="fa-wand-magic-sparkles">Alaciado / Cabello</option>\n                  <option value="fa-eye">Pestañas / Cejas</option>\n                </select>\n              </div>\n            </div>\n          </div>\n          <div class="modal-footer">\n            <button type="button" class="btn btn-light rounded-3" data-bs-dismiss="modal">Cancelar</button>\n            <button type="submit" class="btn btn-ln-primary px-4">Guardar</button>\n          </div>\n        </form>\n      </div>\n    </div>\n  </div>\n\n  <!-- MODAL 3: PROCEDIMIENTO / CATEGORÍA (CRUD) -->\n  <div class="modal fade" id="procedureModal" tabindex="-1" aria-hidden="true">\n    <div class="modal-dialog modal-dialog-centered">\n      <div class="modal-content rounded-4 border-0 shadow">\n        <div class="modal-header">\n          <h5 class="modal-title fw-bold" id="procModalTitle">Procedimiento</h5>\n          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>\n        </div>\n        <form onsubmit="saveProcedure(event)">\n          <div class="modal-body p-4">\n            <input type="hidden" id="proc-id" />\n            <div class="mb-3">\n              <label class="form-label small fw-bold">Departamento</label>\n              <select id="proc-dept-id" class="form-select" required></select>\n            </div>\n            <div class="mb-3">\n              <label class="form-label small fw-bold">Nombre del Procedimiento</label>\n              <input type="text" id="proc-name" class="form-control" required placeholder="Ej. Set Escultural + Gelish" />\n            </div>\n            <div class="row g-2">\n              <div class="col-6">\n                <label class="form-label small fw-bold">Duración (minutos)</label>\n                <select id="proc-duration" class="form-select">\n                  <option value="30">30 min</option>\n                  <option value="60" selected>60 min (1 hr)</option>\n                  <option value="90">90 min (1.5 hrs)</option>\n                  <option value="120">120 min (2 hrs)</option>\n                  <option value="180">180 min (3 hrs)</option>\n                </select>\n              </div>\n              <div class="col-6">\n                <label class="form-label small fw-bold">Precio ($ MXN)</label>\n                <input type="number" id="proc-price" min="0" step="0.01" class="form-control" placeholder="Opcional" />\n              </div>\n            </div>\n          </div>\n          <div class="modal-footer">\n            <button type="button" class="btn btn-light rounded-3" data-bs-dismiss="modal">Cancelar</button>\n            <button type="submit" class="btn btn-ln-primary px-4">Guardar</button>\n          </div>\n        </form>\n      </div>\n    </div>\n  </div>\n\n  <!-- MODAL 4: ESPECIALISTA / PERFIL (CRUD) -->\n  <div class="modal fade" id="specialistModal" tabindex="-1" aria-hidden="true">\n    <div class="modal-dialog modal-dialog-centered">\n      <div class="modal-content rounded-4 border-0 shadow">\n        <div class="modal-header">\n          <h5 class="modal-title fw-bold" id="specModalTitle">Perfil de Especialista</h5>\n          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>\n        </div>\n        <form onsubmit="saveSpecialist(event)">\n          <div class="modal-body p-4">\n            <input type="hidden" id="spec-id" />\n            <div class="mb-3">\n              <label class="form-label small fw-bold">Nombre de la especialista</label>\n              <input type="text" id="spec-name" class="form-control" required placeholder="Ej. Lerch" />\n            </div>\n            <div class="row g-2 mb-3">\n              <div class="col-7">\n                <label class="form-label small fw-bold">Especialidad / Rol</label>\n                <input type="text" id="spec-role" class="form-control" required placeholder="Ej. Master Nail Artist" />\n              </div>\n              <div class="col-5">\n                <label class="form-label small fw-bold">Departamento</label>\n                <select id="spec-dept-id" class="form-select"></select>\n              </div>\n            </div>\n            <div class="d-flex align-items-center justify-content-between p-3 rounded-3 bg-light">\n              <div class="d-flex align-items-center gap-2">\n                <input type="color" id="spec-color" class="form-control form-control-color" value="#be5a78" />\n                <span class="small fw-bold">Color en agenda</span>\n              </div>\n              <div class="form-check form-switch">\n                <input class="form-check-input" type="checkbox" id="spec-active" checked />\n                <label class="form-check-label small fw-bold" for="spec-active">Activa</label>\n              </div>\n            </div>\n          </div>\n          <div class="modal-footer">\n            <button type="button" class="btn btn-light rounded-3" data-bs-dismiss="modal">Cancelar</button>\n            <button type="submit" class="btn btn-ln-primary px-4">Guardar Perfil</button>\n          </div>\n        </form>\n      </div>\n    </div>\n  </div>\n\n<div class="modal fade" id="person-modal" tabindex="-1">\n<div class="modal-dialog modal-dialog-centered"><form class="modal-content p-4" id="person-form">\n<h4 class="brand-serif">Datos del cliente</h4>\n<label class="my-2">Nombre<input id="person-name" class="form-control" required maxlength="120"></label>\n<label class="my-2">Teléfono<input type="tel" id="person-phone" class="form-control" required></label>\n<div class="d-flex gap-2 mt-3"><button type="button" class="btn btn-light" data-bs-dismiss="modal">Cancelar</button>\n<button class="btn btn-ln-primary">Guardar cliente</button></div>\n</form></div></div>\n  <!-- MODAL 6: CONFIRMACIÓN DE ELIMINACIÓN -->\n  <div class="modal fade" id="confirmDeleteModal" tabindex="-1" aria-hidden="true">\n    <div class="modal-dialog modal-dialog-centered modal-sm">\n      <div class="modal-content rounded-4 border-0 shadow text-center p-3">\n        <div class="modal-body">\n          <div class="rounded-circle bg-danger-subtle text-danger d-inline-flex align-items-center justify-content-center mb-3" style="width: 52px; height: 52px;">\n            <i class="fas fa-trash-can fs-4"></i>\n          </div>\n          <h6 class="fw-bold" id="confirm-delete-title">¿Eliminar registro?</h6>\n          <p class="small text-muted mb-4" id="confirm-delete-text">Esta acción no se puede deshacer.</p>\n          <div class="d-flex gap-2">\n            <button type="button" class="btn btn-light flex-fill rounded-3 fw-semibold" data-bs-dismiss="modal">Cancelar</button>\n            <button type="button" id="confirm-delete-btn" class="btn btn-danger flex-fill rounded-3 fw-semibold">Eliminar</button>\n          </div>\n        </div>\n      </div>\n    </div>\n  </div>\n\n  <!-- TOAST DE NOTIFICACIONES -->\n  <div class="toast-container position-fixed top-0 end-0 p-3" style="z-index: 1090;">\n    <div id="liveToast" class="toast align-items-center text-bg-dark border-0 rounded-4 shadow" role="alert" aria-live="assertive" aria-atomic="true">\n      <div class="d-flex">\n        <div class="toast-body fw-semibold small" id="toast-body-text">Listo</div>\n        <button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast"></button>\n      </div>\n    </div>\n  </div>\n';
+  '<div id="receipt"></div><div class="modal fade" id="extras" tabindex="-1"><div class="modal-dialog modal-dialog-centered modal-dialog-scrollable"><form class="modal-content rounded-4" id="extra-form"><div class="modal-header"><h4 id="extra-title" class="brand-serif"></h4><button class="btn-close" type="button" data-bs-dismiss="modal" aria-label="Cerrar"></button></div><div id="extra-content" class="modal-body"></div><div class="modal-footer"><button type="button" class="btn btn-light" data-bs-dismiss="modal">Cerrar</button><button id="extra-save" type="submit" class="btn btn-ln-primary">Guardar</button></div></form></div></div>\n\n  <!-- ========================================================================\n       MODALES BOOTSTRAP 5\n       ======================================================================== -->\n\n  <!-- MODAL 1: AGENDAR / EDITAR CITA -->\n  <div class="modal fade" id="appointmentModal" tabindex="-1" aria-hidden="true">\n    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">\n      <div class="modal-content rounded-4 border-0 shadow-lg">\n        <div class="modal-header border-bottom" style="border-color: var(--ln-border) !important;">\n          <h5 class="modal-title fw-bold" id="appointmentModalTitle">\n            <i class="fas fa-calendar-plus me-2" style="color: var(--ln-primary);"></i>Agendar Cita\n          </h5>\n          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>\n        </div>\n        <form id="appointment-form" onsubmit="saveAppointment(event)">\n          <div class="modal-body p-4">\n            <input type="hidden" id="apt-id" />\n\n            <!-- Procedimiento (Lista) -->\n            <div class="mb-3">\n              <label class="form-label small fw-bold">Procedimiento <span class="text-danger">*</span></label>\n              <select id="apt-procedure" onchange="onProcedureSelectChange()" class="form-select fw-semibold" required></select><details class="mt-2"><summary>Agregar más servicios</summary><div id="addons" onchange="onProcedureSelectChange()"></div></details>\n            </div>\n\n            <!-- Especialista que lo realizará -->\n            <div class="mb-3">\n              <label class="form-label small fw-bold">Especialista que lo realizará <span class="text-danger">*</span></label>\n              <select id="apt-specialist" onchange="refreshAvailableTimes()" class="form-select fw-semibold" required></select>\n            </div>\n\n            <div class="row g-2 mb-3"><label class="col-12 form-label small fw-bold">Fecha<input type="date" id="apt-date" class="form-control mt-1" required></label><label class="col-6 form-label small fw-bold">Hora de inicio<input id="apt-time" type="time" step="60" required class="form-control mt-1" oninput="refreshAvailableTimes()"></label><label class="col-6 form-label small fw-bold">Hora de fin<input id="apt-end" type="time" step="60" required class="form-control mt-1" oninput="refreshAvailableTimes()"></label><div id="changes"></div></div><div id="availability-feedback" class="alert alert-success py-2 px-3 small rounded-3 mb-3">\n              <i class="fas fa-circle-check me-1"></i> Horario disponible.\n            </div>\n\n            <!-- Nombre de la clienta y Teléfono -->\n            <div class="mb-3">\n              <label class="form-label small fw-bold">Nombre de la clienta <span class="text-danger">*</span></label>\n              <div class="input-group">\n                <span class="input-group-text bg-white"><i class="fas fa-user text-muted"></i></span>\n                <input type="text" id="apt-client-name" autocomplete="off" oninput="suggestClients()" class="form-control" required placeholder="Ej. Mariana Hernández" />\n              </div>\n<div id="matches" class="list-group mt-2"></div><small class="text-muted">Al agendar se guardará el contacto. Un teléfono diferente crea otra ficha.</small>            </div>\n\n            <div class="row g-2 mb-3">\n              <div class="col-6">\n                <label class="form-label small fw-bold">Número telefónico <span class="text-danger">*</span></label>\n                <div class="input-group">\n                  <span class="input-group-text bg-white"><i class="fas fa-phone text-muted"></i></span>\n                  <input type="tel" id="apt-client-phone" class="form-control" required placeholder="55 1234 5678" />\n                </div>\n              </div>\n              <div class="col-6">\n                <label class="form-label small fw-bold">Anticipo ($ Opcional)</label>\n                <div class="input-group">\n                  <span class="input-group-text bg-white fw-bold text-success">$</span>\n                  <input type="number" id="apt-deposit" oninput="updateDepositSummary()" min="0" step="0.01" class="form-control" placeholder="0" />\n                </div>\n              </div>\n            </div><select class="form-select mb-2" aria-label="Método del anticipo" id="deposit-method"><option>Efectivo</option><option>Tarjeta</option><option>Transferencia</option></select><small>Los abonos posteriores se registran desde Cobrar.</small>\n\n            <!-- Resumen de costo y saldo -->\n            <div class="p-3 rounded-3 mb-3 d-flex justify-content-between align-items-center" style="background: var(--ln-primary-light);">\n              <div>\n                <div class="small text-muted">Total: <strong id="summary-price">$0</strong></div>\n                <div class="small text-success">Pagado: <strong id="summary-deposit">$0</strong></div>\n              </div>\n              <div class="text-end">\n                <span class="small text-muted d-block">Saldo restante</span>\n                <strong id="summary-balance" class="fs-5" style="color: var(--ln-primary-dark);">$0</strong>\n              </div>\n            </div>\n\n            <!-- Estatus de la cita -->\n            <div class="mb-3">\n              <label class="form-label small fw-bold">Estatus de la cita <span class="text-danger">*</span></label>\n              <select id="apt-status" class="form-select fw-bold">\n                <option value="reservada">🟡 Reservada</option>\n                <option value="en_proceso">🔵 En proceso</option>\n<option value="confirmada">Confirmada</option><option value="cancelada">Cancelada</option><option value="ausente">No asistió</option>\n              </select>\n            </div>\n\n            <!-- Notas opcionales -->\n            <div>\n              <label class="form-label small fw-bold">Notas / Diseño (Opcional)</label>\n              <input type="text" id="apt-notes" class="form-control" placeholder="Ej. Efecto aura rosa, retiro previo..." />\n            </div>\n          </div>\n\n          <div class="modal-footer border-top" style="border-color: var(--ln-border) !important;">\n            <button type="button" class="btn btn-light rounded-3 fw-semibold" data-bs-dismiss="modal">Cancelar</button>\n            <button type="submit" class="btn btn-ln-primary px-4">\n              <i class="fas fa-check me-1"></i> Guardar Cita\n            </button>\n          </div>\n        </form>\n      </div>\n    </div>\n  </div>\n\n  <!-- MODAL 2: DEPARTAMENTO (CRUD) -->\n  <div class="modal fade" id="departmentModal" tabindex="-1" aria-hidden="true">\n    <div class="modal-dialog modal-dialog-centered">\n      <div class="modal-content rounded-4 border-0 shadow">\n        <div class="modal-header">\n          <h5 class="modal-title fw-bold" id="deptModalTitle">Departamento</h5>\n          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>\n        </div>\n        <form onsubmit="saveDepartment(event)">\n          <div class="modal-body p-4">\n            <input type="hidden" id="dept-id" />\n            <div class="mb-3">\n              <label class="form-label small fw-bold">Nombre del Departamento</label>\n              <input type="text" id="dept-name" class="form-control" required placeholder="Ej. Uñas Acrílicas & Gel" />\n            </div>\n            <div class="row g-2">\n              <div class="col-6">\n                <label class="form-label small fw-bold">Color</label>\n                <input type="color" id="dept-color" class="form-control form-control-color w-100" value="#be5a78" />\n              </div>\n              <div class="col-6">\n                <label class="form-label small fw-bold">Icono FontAwesome</label>\n                <select id="dept-icon" class="form-select">\n                  <option value="fa-hand-sparkles">Uñas / Manicura</option>\n                  <option value="fa-spa">Spa / Pedicura</option>\n                  <option value="fa-wand-magic-sparkles">Alaciado / Cabello</option>\n                  <option value="fa-eye">Pestañas / Cejas</option>\n                </select>\n              </div>\n            </div>\n          </div>\n          <div class="modal-footer">\n            <button type="button" class="btn btn-light rounded-3" data-bs-dismiss="modal">Cancelar</button>\n            <button type="submit" class="btn btn-ln-primary px-4">Guardar</button>\n          </div>\n        </form>\n      </div>\n    </div>\n  </div>\n\n  <!-- MODAL 3: PROCEDIMIENTO / CATEGORÍA (CRUD) -->\n  <div class="modal fade" id="procedureModal" tabindex="-1" aria-hidden="true">\n    <div class="modal-dialog modal-dialog-centered">\n      <div class="modal-content rounded-4 border-0 shadow">\n        <div class="modal-header">\n          <h5 class="modal-title fw-bold" id="procModalTitle">Procedimiento</h5>\n          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>\n        </div>\n        <form onsubmit="saveProcedure(event)">\n          <div class="modal-body p-4">\n            <input type="hidden" id="proc-id" />\n            <div class="mb-3">\n              <label class="form-label small fw-bold">Departamento</label>\n              <select id="proc-dept-id" class="form-select" required></select>\n            </div>\n            <div class="mb-3">\n              <label class="form-label small fw-bold">Nombre del Procedimiento</label>\n              <input type="text" id="proc-name" class="form-control" required placeholder="Ej. Set Escultural + Gelish" />\n            </div>\n            <div class="row g-2">\n              <div class="col-6">\n                <label class="form-label small fw-bold">Duración (minutos)</label>\n                <select id="proc-duration" class="form-select">\n                  <option value="30">30 min</option>\n                  <option value="60" selected>60 min (1 hr)</option>\n                  <option value="90">90 min (1.5 hrs)</option>\n                  <option value="120">120 min (2 hrs)</option>\n                  <option value="180">180 min (3 hrs)</option>\n                </select>\n              </div>\n              <div class="col-6">\n                <label class="form-label small fw-bold">Precio ($ MXN)</label>\n                <input type="number" id="proc-price" min="0" step="0.01" class="form-control" placeholder="Opcional" />\n              </div>\n            </div>\n          </div>\n          <div class="modal-footer">\n            <button type="button" class="btn btn-light rounded-3" data-bs-dismiss="modal">Cancelar</button>\n            <button type="submit" class="btn btn-ln-primary px-4">Guardar</button>\n          </div>\n        </form>\n      </div>\n    </div>\n  </div>\n\n  <!-- MODAL 4: ESPECIALISTA / PERFIL (CRUD) -->\n  <div class="modal fade" id="specialistModal" tabindex="-1" aria-hidden="true">\n    <div class="modal-dialog modal-dialog-centered">\n      <div class="modal-content rounded-4 border-0 shadow">\n        <div class="modal-header">\n          <h5 class="modal-title fw-bold" id="specModalTitle">Perfil de Especialista</h5>\n          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>\n        </div>\n        <form onsubmit="saveSpecialist(event)">\n          <div class="modal-body p-4">\n            <input type="hidden" id="spec-id" />\n            <div class="mb-3">\n              <label class="form-label small fw-bold">Nombre de la especialista</label>\n              <input type="text" id="spec-name" class="form-control" required placeholder="Ej. Lerch" />\n            </div>\n            <div class="row g-2 mb-3">\n              <div class="col-7">\n                <label class="form-label small fw-bold">Especialidad / Rol</label>\n                <input type="text" id="spec-role" class="form-control" required placeholder="Ej. Master Nail Artist" />\n              </div>\n              <div class="col-5">\n                <label class="form-label small fw-bold">Departamento</label>\n                <select id="spec-dept-id" class="form-select"></select>\n              </div>\n            </div>\n            <div class="d-flex align-items-center justify-content-between p-3 rounded-3 bg-light">\n              <div class="d-flex align-items-center gap-2">\n                <input type="color" id="spec-color" class="form-control form-control-color" value="#be5a78" />\n                <span class="small fw-bold">Color en agenda</span>\n              </div>\n              <div class="form-check form-switch">\n                <input class="form-check-input" type="checkbox" id="spec-active" checked />\n                <label class="form-check-label small fw-bold" for="spec-active">Activa</label>\n              </div>\n            </div>\n          </div>\n          <div class="modal-footer">\n            <button type="button" class="btn btn-light rounded-3" data-bs-dismiss="modal">Cancelar</button>\n            <button type="submit" class="btn btn-ln-primary px-4">Guardar Perfil</button>\n          </div>\n        </form>\n      </div>\n    </div>\n  </div>\n\n<div class="modal fade" id="person-modal" tabindex="-1">\n<div class="modal-dialog modal-dialog-centered"><form class="modal-content p-4" id="person-form">\n<h4 class="brand-serif">Datos del cliente</h4>\n<label class="my-2">Nombre<input id="person-name" class="form-control" required maxlength="120"></label>\n<label class="my-2">Teléfono<input type="tel" id="person-phone" class="form-control" required></label>\n<div class="d-flex gap-2 mt-3"><button type="button" class="btn btn-light" data-bs-dismiss="modal">Cancelar</button>\n<button class="btn btn-ln-primary">Guardar cliente</button></div>\n</form></div></div>\n  <!-- MODAL 6: CONFIRMACIÓN DE ELIMINACIÓN -->\n  <div class="modal fade" id="confirmDeleteModal" tabindex="-1" aria-hidden="true">\n    <div class="modal-dialog modal-dialog-centered modal-sm">\n      <div class="modal-content rounded-4 border-0 shadow text-center p-3">\n        <div class="modal-body">\n          <div class="rounded-circle bg-danger-subtle text-danger d-inline-flex align-items-center justify-content-center mb-3" style="width: 52px; height: 52px;">\n            <i class="fas fa-trash-can fs-4"></i>\n          </div>\n          <h6 class="fw-bold" id="confirm-delete-title">¿Eliminar registro?</h6>\n          <p class="small text-muted mb-4" id="confirm-delete-text">Esta acción no se puede deshacer.</p>\n          <div class="d-flex gap-2">\n            <button type="button" class="btn btn-light flex-fill rounded-3 fw-semibold" data-bs-dismiss="modal">Cancelar</button>\n            <button type="button" id="confirm-delete-btn" class="btn btn-danger flex-fill rounded-3 fw-semibold">Eliminar</button>\n          </div>\n        </div>\n      </div>\n    </div>\n  </div>\n\n  <!-- TOAST DE NOTIFICACIONES -->\n  <div class="toast-container position-fixed top-0 end-0 p-3" style="z-index: 1090;">\n    <div id="liveToast" class="toast align-items-center text-bg-dark border-0 rounded-4 shadow" role="alert" aria-live="assertive" aria-atomic="true">\n      <div class="d-flex">\n        <div class="toast-body fw-semibold small" id="toast-body-text">Listo</div>\n        <button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast"></button>\n      </div>\n    </div>\n  </div>\n';
 // Control de sesión común para las ocho páginas.
 const page = document.body.dataset.page;
 const routes = {
@@ -2272,7 +3115,7 @@ function refreshEntireUI() {
       break;
     case 'team':
       renderSpecialists();
-      renderSchedules();
+
       renderAccess();
       drawExtras();
       break;
@@ -2370,6 +3213,7 @@ async function loadSession(user) {
         go('dashboard.html');
         return false;
       }
+      stage('Cargar ajustes del salón');
       Object.assign(pref, (await doc('settings', 'style').get(sourceServer)).data() || {});
       if (admin() && page === 'home') {
         stage('Comprobar el catálogo');
