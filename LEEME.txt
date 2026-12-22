@@ -1,14 +1,24 @@
+LERCH NAILS 3.3   /   Horario libre
+
+Para actualizar desde 3.2, sustituye public y src completas y el archivo generar.mjs. La aplicación ya está generada. No necesitas cambiar las reglas de Firebase. No mezcles esta entrega con páginas anteriores.
+
+CORRECCIÓN 3.1.1   /   Inicio de sesión
+
+Descomprime en una carpeta nueva y abre public/index.html desde Live Server. Si actualizas un sitio, sustituye public completa, incluidas las nueve pantallas. Cierra las pestañas anteriores y recarga con Cmd + Mayús + R en Chrome para Mac. Esta corrección conserva las reglas y la configuración de Firebase de la versión 3.1.
+
+Las preferencias del salón y los módulos de agenda están incluidos en public/lerch.js. No mezcles archivos HTML antiguos con este archivo. Los originales editables están en src. Solo si modificas esos originales, ejecuta node generar.mjs en Lerch-Nails para actualizar public/lerch.js. La aplicación ya viene preparada para usarla directamente.
+
 NOVEDADES Y ACTUALIZACIÓN DESDE LA VERSIÓN 3.0
 
-Si ya tienes instalada la 3.0 con sus reglas, conserva una copia de tu carpeta y actualiza solo public completa. Recarga las pestañas. No hace falta volver a publicar las reglas ni desplegar funciones. Las instrucciones del apartado 1 sobre cambiar reglas son para quienes vienen de versiones anteriores a la 3.0.
+Si ya tienes instalada la 3.0 o 3.1 con sus reglas, conserva una copia de tu carpeta y actualiza solo public completa. Recarga las pestañas. No hace falta volver a publicar las reglas ni desplegar funciones. Las instrucciones del apartado 1 sobre cambiar reglas son para quienes vienen de versiones anteriores a la 3.0.
 
-• Las aperturas anteriores se interpretan como las 08:00, incluso en horarios individuales. Los días libres, la hora de cierre y los bloqueos se conservan. Revisa Equipo si alguna especialista necesita una entrada distinta.
-• Calendario muestra los horarios libres plegados. Toca cada nombre para abrirlos. El número corresponde a intervalos disponibles. La duración completa se verifica al agendar.
+• Los siete días permiten reservar a cualquier minuto. Se ignoran los horarios semanales anteriores, sin borrarlos. Se conservan los bloqueos explícitos y los controles de empalmes por especialista. Para cerrar un día, registra un bloqueo de 00:00 a 23:59 en Equipo.
+• En Nueva cita captura las horas de inicio y fin dentro del mismo día. Las duraciones del catálogo son orientativas. La agenda se ordena por fecha y hora de inicio. Las citas anteriores mantienen su duración. Si intervienen varias especialistas, indica la hora de cada cambio.
 • Nueva cita → Repetición → Elegir fechas. La fecha principal es la primera visita. Agrega o quita fechas posteriores y selecciona la hora en común. Solo se ocupan al guardar. Si una ya se ocupó, se rechaza la serie completa.
 • Todas las citas → Ver citas por especialista. Puedes combinar la selección con búsqueda y estado. Cada especialista sigue viendo únicamente sus reservas.
 • Las fichas identificadas como recepción por nombre, especialidad o rol quedan fuera del personal agendable. El permiso de gestión sigue disponible para administración con la etiqueta Gestión de citas. No se eliminan cuentas ni registros antiguos.
 
-LERCH NAILS 3.1   /   Guía de actualización
+LERCH NAILS 3.3   /   Guía de actualización
 
 El proyecto usa HTML, CSS y JavaScript. La carpeta public contiene todas las pantallas y funciona con Live Server. La carpeta functions es opcional. No necesitas instalar Python. Se conserva el proyecto lech-nails con la colección lerch_nails y el UID propietario del ZIP anterior. El paquete no contiene tus datos ni contraseñas.
 
